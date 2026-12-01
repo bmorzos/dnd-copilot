@@ -670,41 +670,42 @@
         </div>
         <button class="btn-close" data-close-modal="rollMaximizerModal">✕</button>
       </div>
-      <div class="modal-body">
-        <div class="roll-controls-row">
+      <div class="modal-body roll-modal-body">
+        <div class="roll-col-left">
           <div class="roll-cat-tabs" role="tablist">
             <button type="button" class="btn btn-quiet active" data-roll-cat="spells">✨ Spells &amp; Attacks</button>
-            <button type="button" class="btn btn-quiet" data-roll-cat="saves">🛡️ Saving Throws</button>
+            <button type="button" class="btn btn-quiet" data-roll-cat="saves">🛡️ Saves</button>
             <button type="button" class="btn btn-quiet" data-roll-cat="skills">🔎 Skills &amp; Init</button>
           </div>
-          <input id="rollSearchInput" type="text" class="input" placeholder="Filter rolls (e.g. Ray of Frost, WIS, History)..." style="max-width:260px;" />
+          <input id="rollSearchInput" type="text" class="input roll-search-input" placeholder="Filter rolls (e.g. Ray of Frost, WIS, History)..." />
+          <div id="rollPickerList" class="roll-picker-grid"></div>
         </div>
 
-        <div id="rollPickerList" class="roll-picker-grid"></div>
-
-        <div id="rollDetailPane" class="roll-detail-pane hidden">
-          <div class="roll-detail-header">
-            <div>
-              <div id="rollSelectedTitle" class="roll-selected-title"></div>
-              <div id="rollBaseSummary" class="roll-base-summary"></div>
+        <div class="roll-col-right">
+          <div id="rollDetailPane" class="roll-detail-pane hidden">
+            <div class="roll-detail-header">
+              <div>
+                <div id="rollSelectedTitle" class="roll-selected-title"></div>
+                <div id="rollBaseSummary" class="roll-base-summary"></div>
+              </div>
+              <div id="rollAlreadyIncluded" class="roll-included-chips"></div>
             </div>
-            <div id="rollAlreadyIncluded" class="roll-included-chips"></div>
-          </div>
 
-          <div class="roll-checklist-section">
-            <div class="muted-label" style="font-size:13.5px;margin-bottom:6px;">
-              ⚡ Full Potential Checklist (from your sheet &amp; party — toggle what applies):
+            <div class="roll-checklist-section">
+              <div class="muted-label" style="font-size:13px;margin-bottom:6px;">
+                ⚡ Enhancements (toggle what applies):
+              </div>
+              <div id="rollModifiersList" class="roll-mod-list"></div>
             </div>
-            <div id="rollModifiersList" class="roll-mod-list"></div>
-          </div>
 
-          <div class="simple-row" style="flex-wrap:wrap;gap:8px;margin-top:6px;">
-            <button id="btnExecuteRoll" type="button" class="btn btn-primary">🎲 Roll Now</button>
-            <button id="btnExecuteRollAdv" type="button" class="btn btn-action">⚡ Roll w/ Advantage</button>
-            <button id="btnCopyRollScript" type="button" class="btn btn-quiet hidden">📋 Copy Say-Aloud</button>
-          </div>
+            <div class="simple-row" style="flex-wrap:wrap;gap:8px;margin-top:4px;">
+              <button id="btnExecuteRoll" type="button" class="btn btn-primary">🎲 Roll Now</button>
+              <button id="btnExecuteRollAdv" type="button" class="btn btn-action">⚡ Advantage</button>
+              <button id="btnCopyRollScript" type="button" class="btn btn-quiet hidden">📋 Copy</button>
+            </div>
 
-          <div id="rollResultBox" class="roll-result-box hidden"></div>
+            <div id="rollResultBox" class="roll-result-box hidden"></div>
+          </div>
         </div>
       </div>
     </div>

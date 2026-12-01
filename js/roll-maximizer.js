@@ -339,6 +339,52 @@
     return { spellsAndAttacks, saves, skills };
   }
 
+  function fmtSigned(n) {
+    const v = Number(n || 0);
+    return v >= 0 ? `+${v}` : `${v}`;
+  }
+
+  function inferSpellcastingAbilityKey(myChar, profBonus) {
+    const abil = myChar?.abilities || {};
+    const atkMod = Number(myChar?.spellAttackBonus || 0) - Number(profBonus || 0) - Number(myChar?.spellAttackItemBonus || 0);
+    const dcMod = Number(myChar?.spellSaveDc || 0) - 8 - Number(profBonus || 0) - Number(myChar?.spellDcItemBonus || 0);
+    const clsLow = String(myChar?.classSummary || "").toLowerCase();
+    const classOrder = /\b(wizard|artificer)\b/.test(clsLow)
+      ? ["int", "wis", "cha"]
+      : /\b(cleric|druid|ranger)\b/.test(clsLow)
+      ? ["wis", "int", "cha"]
+      : /\b(bard|sorcerer|warlock|paladin)\b/.test(clsLow)
+      ? ["cha", "int", "wis"]
+      : ["int", "wis", "cha"];
+
+    for (const k of classOrder) {
+      if (abil[k] && Number(abil[k].mod) === atkMod) return k;
+    }
+    for (const k of classOrder) {
+      if (abil[k] && Number(abil[k].mod) === dcMod) return k;
+    }
+    return classOrder.reduce((best, k) => {
+      if (!abil[k]) return best;
+      if (!abil[best] || Number(abil[k].mod) > Number(abil[best].mod)) return k;
+      return best;
+    }, classOrder[0]);
+  }
+
+  function findSpellAttackItemName(myChar) {
+    const sources = [
+      ...(Array.isArray(myChar?.notableItems) ? myChar.notableItems : []),
+      ...(Array.isArray(myChar?.weapons) ? myChar.weapons : [])
+    ];
+    const re = /\b(wand of the war mage|rod of the pact keeper|all-purpose tool|amulet of the devout|arcane grimoire|moon sickle|rhythm-maker's drum)\b/i;
+    for (const item of sources) {
+      const name = String(item?.name || "");
+      if (re.test(name)) {
+        return name.replace(/,?\s*\+\d+\s*$/i, "").trim();
+      }
+    }
+    return "Magic Item";
+  }
+
   function analyzeRollPotential(rollSpec, myChar, party = []) {
     if (!rollSpec || !myChar) {
       return { baseSummary: "", alreadyIncluded: [], modifiers: [] };
@@ -363,16 +409,85 @@
       rollSpec.kind === "spell_attack" || rollSpec.kind === "weapon_attack";
 
     const alreadyIncluded = [];
-    if (rollSpec.kind === "spell_attack") {
-      alreadyIncluded.push(`Proficiency +${profBonus}`);
-      if (Number(myChar.spellAttackItemBonus || 0) > 0) {
-        alreadyIncluded.push(`Item Bonus +${myChar.spellAttackItemBonus}`);
+    if (rollSpec.kind === "skill") {
+      const abilKey = rollSpec.ability;
+      const abilLabel = ABILITY_LABELS[abilKey] || "";
+      const abilMod = Number(myChar.abilities?.[abilKey]?.mod ?? 0);
+      if (abilLabel) alreadyIncluded.push(`${abilLabel} ${fmtSigned(abilMod)}`);
+      const profPart =
+        rollSpec.tier === "expertise"
+          ? profBonus * 2
+          : rollSpec.tier === "proficiency"
+          ? profBonus
+          : rollSpec.tier === "half"
+          ? Math.floor(profBonus / 2)
+          : 0;
+      if (rollSpec.tier === "expertise") alreadyIncluded.push(`Expertise +${profPart}`);
+      else if (rollSpec.tier === "proficiency") alreadyIncluded.push(`Proficiency +${profPart}`);
+      else if (rollSpec.tier === "half" && profPart > 0) alreadyIncluded.push(`Half Prof +${profPart}`);
+      const rem = Number(rollSpec.attackBonus || 0) - abilMod - profPart;
+      if (rem !== 0) alreadyIncluded.push(`Other ${fmtSigned(rem)}`);
+    } else if (rollSpec.kind === "initiative") {
+      const dexMod = Number(myChar.abilities?.dex?.mod ?? 0);
+      alreadyIncluded.push(`DEX ${fmtSigned(dexMod)}`);
+      const rem = Number(rollSpec.attackBonus || 0) - dexMod;
+      if (rem !== 0) alreadyIncluded.push(`Bonus ${fmtSigned(rem)}`);
+    } else if (rollSpec.kind === "save") {
+      const abilKey = rollSpec.ability;
+      const abilLabel = ABILITY_LABELS[abilKey] || "";
+      const abilMod = Number(myChar.abilities?.[abilKey]?.mod ?? 0);
+      const allSaves = Number(myChar.bonusAllSaves || 0);
+      if (abilLabel) alreadyIncluded.push(`${abilLabel} ${fmtSigned(abilMod)}`);
+      const diff = Number(rollSpec.attackBonus || 0) - abilMod - allSaves;
+      if (profBonus > 0 && diff === profBonus) {
+        alreadyIncluded.push(`Proficiency +${profBonus}`);
+      } else if (profBonus > 0 && diff > profBonus) {
+        alreadyIncluded.push(`Proficiency +${profBonus}`);
+        alreadyIncluded.push(`Bonus ${fmtSigned(diff - profBonus)}`);
+      } else if (diff !== 0) {
+        alreadyIncluded.push(`Bonus ${fmtSigned(diff)}`);
       }
+      if (allSaves !== 0) alreadyIncluded.push(`All Saves ${fmtSigned(allSaves)}`);
+    } else if (rollSpec.kind === "death_save") {
+      const allSaves = Number(myChar.bonusAllSaves || 0);
+      alreadyIncluded.push(allSaves !== 0 ? `All Saves ${fmtSigned(allSaves)}` : "Flat d20 (10+ passes)");
+    } else if (rollSpec.kind === "spell_attack") {
+      const castKey = inferSpellcastingAbilityKey(myChar, profBonus);
+      const castMod = Number(myChar.abilities?.[castKey]?.mod ?? 0);
+      const itemBonus = Number(myChar.spellAttackItemBonus || 0);
+      alreadyIncluded.push(`${ABILITY_LABELS[castKey]} ${fmtSigned(castMod)}`);
+      alreadyIncluded.push(`Proficiency +${profBonus}`);
+      if (itemBonus !== 0) {
+        alreadyIncluded.push(`${findSpellAttackItemName(myChar)} ${fmtSigned(itemBonus)}`);
+      }
+      const rem = Number(rollSpec.attackBonus || 0) - castMod - profBonus - itemBonus;
+      if (rem !== 0) alreadyIncluded.push(`Other ${fmtSigned(rem)}`);
     } else if (rollSpec.kind === "spell_save") {
-      alreadyIncluded.push(`Spell Save DC ${rollSpec.saveDc || myChar.spellSaveDc || 10}`);
-    } else if (rollSpec.kind === "skill" || rollSpec.kind === "save") {
-      const mod = Number(rollSpec.attackBonus || 0);
-      alreadyIncluded.push(`Sheet Modifier ${mod >= 0 ? `+${mod}` : mod}`);
+      const castKey = inferSpellcastingAbilityKey(myChar, profBonus);
+      const castMod = Number(myChar.abilities?.[castKey]?.mod ?? 0);
+      const dcItem = Number(myChar.spellDcItemBonus || 0);
+      alreadyIncluded.push("Base 8");
+      alreadyIncluded.push(`Proficiency +${profBonus}`);
+      alreadyIncluded.push(`${ABILITY_LABELS[castKey]} ${fmtSigned(castMod)}`);
+      if (dcItem !== 0) alreadyIncluded.push(`Item DC ${fmtSigned(dcItem)}`);
+    } else if (rollSpec.kind === "spell_check") {
+      const castKey = inferSpellcastingAbilityKey(myChar, profBonus);
+      alreadyIncluded.push(`${ABILITY_LABELS[castKey]} ${fmtSigned(Number(rollSpec.attackBonus || 0))}`);
+    } else if (rollSpec.kind === "weapon_attack") {
+      const abilKey = rollSpec.ability || "str";
+      const abilLabel = ABILITY_LABELS[abilKey] || abilKey.toUpperCase();
+      const abilMod = Number(myChar.abilities?.[abilKey]?.mod ?? 0);
+      const magicBonus = Number(rollSpec.magicBonus || 0);
+      alreadyIncluded.push(`${abilLabel} ${fmtSigned(abilMod)}`);
+      const diff = Number(rollSpec.attackBonus || 0) - abilMod - magicBonus;
+      if (profBonus > 0 && diff === profBonus) {
+        alreadyIncluded.push(`Proficiency +${profBonus}`);
+      } else if (diff !== 0) {
+        alreadyIncluded.push(`Bonus ${fmtSigned(diff)}`);
+      }
+      if (magicBonus !== 0) alreadyIncluded.push(`Magic ${fmtSigned(magicBonus)}`);
+    } else if (rollSpec.kind === "item_save") {
+      alreadyIncluded.push(`Item Save DC ${rollSpec.saveDc}`);
     }
 
     const modifiers = [];
@@ -829,7 +944,7 @@
         if (m.flatBonus) flatExtra += Number(m.flatBonus);
         if (m.diceBonus) {
           const br = rollDiceExpression(m.diceBonus, { rng });
-          bonusDiceRolls.push({ label: m.title, ...br });
+          bonusDiceRolls.push({ modId: m.id, label: m.title, ...br });
         }
       }
 
@@ -869,7 +984,7 @@
       for (const m of activeMods) {
         if (m.damageDiceBonus) {
           const er = rollDiceExpression(m.damageDiceBonus, { rng, isCrit: isD20Roll && isCrit });
-          extraDamageRolls.push({ label: m.title, type: m.damageBonusType || "", ...er });
+          extraDamageRolls.push({ modId: m.id, label: m.title, type: m.damageBonusType || "", ...er });
         }
         if (m.damageFlatBonus) damageFlatExtra += Number(m.damageFlatBonus);
       }
@@ -884,31 +999,41 @@
       };
     }
 
-    const callouts = activeMods.map((m) => m.sayThis).filter(Boolean);
-    const parts = [];
+    const bonusDiceByModId = new Map();
+    for (const r of d20Result?.bonusDiceRolls || []) {
+      if (r.modId) bonusDiceByModId.set(r.modId, r.total);
+    }
+    const extraDamageByModId = new Map();
+    for (const r of damageResult?.extraDamageRolls || []) {
+      if (r.modId) extraDamageByModId.set(r.modId, r.total);
+    }
+    const tagCtx = {
+      upgradedOnes: Number(damageResult?.upgradedCount || 0),
+      bonusDiceByModId,
+      extraDamageByModId,
+      upcastNote: rollSpec.upcastNote || ""
+    };
+
+    const callouts = activeMods.map((m) => formatShortSayTag(m, tagCtx)).filter(Boolean);
+    const shortName = String(rollSpec.name || "Roll").replace(/\s+Saving Throw$/i, " Save").trim();
+    const segments = [];
     if (d20Result) {
-      const tag = d20Result.isCrit ? " (NAT 20 CRIT!)" : d20Result.isFumble ? " (Nat 1)" : "";
+      const tag = d20Result.isCrit ? " (Nat 20!)" : d20Result.isFumble ? " (Nat 1)" : "";
       const verb =
         rollSpec.kind === "spell_attack" || rollSpec.kind === "weapon_attack"
-          ? "to hit"
-          : rollSpec.kind === "initiative"
-          ? "Initiative"
+          ? " to hit"
           : "";
-      parts.push(`I rolled ${d20Result.total} ${verb}${tag} on ${rollSpec.name}`.replace(/\s+/g, " ").trim());
+      segments.push(`${d20Result.total}${verb}${tag}`);
     } else if (rollSpec.saveDc) {
-      parts.push(`${rollSpec.name}: DC ${rollSpec.saveDc} ${rollSpec.saveAbility || ""} Save`);
+      segments.push(`DC ${rollSpec.saveDc}${rollSpec.saveAbility ? ` ${rollSpec.saveAbility}` : ""}`);
     }
     if (damageResult) {
       const typeLabel = (damageResult.damageTypes || [])[0] || "";
-      parts.push(
-        `for ${damageResult.total} ${typeLabel} damage${
-          damageResult.upgradedCount > 0 ? ` (${damageResult.upgradedCount}× rolled 1 upgraded to 2 via Elemental Adept!)` : ""
-        }`.replace(/\s+/g, " ").trim()
-      );
+      segments.push(`${damageResult.total}${typeLabel ? ` ${typeLabel}` : ""} dmg`);
     }
 
-    const headlineSay = parts.join(" ") + (parts.length ? "." : "");
-    const sayAloudScript = [headlineSay, ...callouts].filter(Boolean).join(" ");
+    const headlineSay = segments.length ? `${shortName}: ${segments.join(", ")}` : shortName;
+    const sayAloudScript = callouts.length ? `${headlineSay} — ${callouts.join(", ")}` : headlineSay;
 
     return {
       rollSpec,
@@ -920,6 +1045,56 @@
       sayAloudScript,
       timestamp: Date.now()
     };
+  }
+
+  function formatShortSayTag(mod, ctx = {}) {
+    if (!mod || typeof mod !== "object") return "";
+    const id = String(mod.id || "");
+    if (id === "wand_half_cover") return "ignores half cover (Wand)";
+    if (id.startsWith("elemental_adept_")) {
+      const typeMatch = String(mod.title || "").match(/\((cold|fire|lightning|acid|thunder)\)/i);
+      const typeCap = typeMatch
+        ? typeMatch[1].charAt(0).toUpperCase() + typeMatch[1].slice(1).toLowerCase()
+        : "Elemental";
+      const upCount = Number(ctx?.upgradedOnes || 0);
+      return upCount > 0
+        ? `Elemental Adept (${typeCap}): ${upCount}× 1→2, ignores resist`
+        : `Elemental Adept (${typeCap}): 1s→2s, ignores resist`;
+    }
+    if (id === "sculpt_spells") {
+      const m = String(mod.title || "").match(/(\d+)\s+all/i);
+      return `Sculpt Spells (${m ? m[1] : "3"} allies safe)`;
+    }
+    if (id === "potent_cantrip") return "Potent Cantrip (½ dmg on save)";
+    if (id === "clockwork_amulet") return "Clockwork Amulet (flat 10)";
+    if (id === "hat_of_wizardry") return "Hat of Wizardry";
+    if (id === "gnome_cunning") return "Gnome Cunning (adv vs magic)";
+    if (id === "war_caster") return "War Caster (adv)";
+    if (id === "artificers_lore") return `+${Number(mod.flatBonus || 0)} Artificer's Lore`;
+    if (id === "stonecunning") return `+${Number(mod.flatBonus || 0)} Stonecunning`;
+    if (id === "paladin_aura") return `+${Number(mod.flatBonus || 0)} Paladin Aura`;
+    if (id === "party_bless") {
+      const rolled = ctx?.bonusDiceByModId?.get(id);
+      return rolled != null ? `+${rolled} Bless` : "+1d4 Bless";
+    }
+    if (id === "party_guidance") {
+      const rolled = ctx?.bonusDiceByModId?.get(id);
+      return rolled != null ? `+${rolled} Guidance` : "+1d4 Guidance";
+    }
+    if (id === "heroic_inspiration") return "Heroic Inspiration";
+    if (id === "help_adv") return "";
+    if (id === "spider_staff_poison") {
+      const rolled = ctx?.extraDamageByModId?.get(id);
+      return rolled != null
+        ? `+${rolled} ${mod.damageBonusType || "poison"} (Spider Staff)`
+        : `+${mod.damageDiceBonus || "1d6"} ${mod.damageBonusType || "poison"} (Spider Staff)`;
+    }
+    if (id === "rider_ray_of_frost") return "-10 ft speed";
+    if (id === "rider_binding_ice") return "fail = 0 speed (Action to break)";
+    if (id === "rider_scorching_ray") return ctx?.upcastNote || "3 rays";
+    if (id === "rider_fireball") return "20-ft sphere, ½ on save";
+    if (!mod.sayThis) return "";
+    return formatCompactModifierNote(mod, ctx);
   }
 
   function matchLogEntryToCatalog(logEntry, catalog) {

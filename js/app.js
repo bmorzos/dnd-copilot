@@ -1070,6 +1070,14 @@
       modListEl.innerHTML = analysis.modifiers
         .map((m) => {
           const checked = activeSet.has(m.id);
+          const compactNote = rm.formatCompactModifierNote ? rm.formatCompactModifierNote(m) : m.sayThis;
+          const titleLow = String(m.title || "").toLowerCase();
+          const badgeLow = String(m.badge || "").toLowerCase();
+          const noteLow = String(compactNote || "").toLowerCase();
+          const showSub =
+            compactNote &&
+            !titleLow.includes(noteLow) &&
+            !noteLow.startsWith(badgeLow);
           return `
             <label class="roll-mod-row">
               <input type="checkbox" data-roll-mod="${escapeHtml(m.id)}" ${checked ? "checked" : ""} />
@@ -1078,7 +1086,7 @@
                   <span class="roll-mod-title">${escapeHtml(m.title)}</span>
                   <span class="roll-mod-badge">${escapeHtml(m.badge || m.source)}</span>
                 </div>
-                ${m.sayThis ? `<div class="roll-mod-say">💬 ${escapeHtml(m.sayThis)}</div>` : ""}
+                ${showSub ? `<div class="roll-mod-say">${escapeHtml(compactNote)}</div>` : ""}
               </div>
             </label>
           `;
@@ -1149,7 +1157,7 @@
       resBox.innerHTML = `
         <div class="roll-result-totals">${totalPills.join("")}</div>
         <div id="rollSayAloudBox" class="roll-say-box">
-          🗣️ <strong>Say to the DM:</strong> “${escapeHtml(lastRollResult.sayAloudScript)}”
+          🗣️ <strong>Say:</strong> “${escapeHtml(lastRollResult.sayAloudScript)}”
         </div>
       `;
     } else {

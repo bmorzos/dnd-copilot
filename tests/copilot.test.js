@@ -2260,6 +2260,11 @@ test("DDBParser extracts item spell bonuses/saves/traits and RollMaximizer maxim
   const raySpec = catalog.spellsAndAttacks.find((r) => r.name === "Ray of Frost");
   assert.ok(raySpec);
 
+  const rayAnalysis = rm.analyzeRollPotential(raySpec, raine, party);
+  assert.ok(rayAnalysis.alreadyIncluded.includes("INT +3"));
+  assert.ok(rayAnalysis.alreadyIncluded.includes("Proficiency +3"));
+  assert.ok(rayAnalysis.alreadyIncluded.includes("Wand of the War Mage +3"));
+
   // rng returns 0 -> d20=1 (or 10 with Clockwork Amulet), damage dice roll 1 -> upgraded to 2 via Elemental Adept (Cold)!
   const zeroRng = () => 0;
   const rolledRay = rm.executeRoll(raySpec, raine, party, {
@@ -2273,12 +2278,36 @@ test("DDBParser extracts item spell bonuses/saves/traits and RollMaximizer maxim
   assert.match(rolledRay.sayAloudScript, /Elemental Adept \(Cold\)/i);
   assert.match(rolledRay.sayAloudScript, /ignores half cover/i);
 
+  const historySpec = catalog.skills.find((s) => s.id === "skill:history");
+  assert.ok(historySpec);
+  const historyAnalysis = rm.analyzeRollPotential(historySpec, raine, party);
+  assert.ok(historyAnalysis.alreadyIncluded.includes("INT +3"));
+  assert.ok(historyAnalysis.alreadyIncluded.includes("Proficiency +3"));
+  assert.ok(!historyAnalysis.alreadyIncluded.some((c) => /Sheet Modifier/i.test(c)));
+
+  const gonloar = { id: "141442257", name: "Gonloar", classSummary: "Cleric 6", level: 6, spells: [{ name: "Guidance" }] };
+  const raineInspired = { ...raine, inspiration: true };
+  const partyWithCleric = [raineInspired, lusomorris, gonloar];
+  const rolledHistory = rm.executeRoll(historySpec, raineInspired, partyWithCleric, {
+    activeToggleIds: ["artificers_lore", "party_guidance", "heroic_inspiration"],
+    rng: () => 0.99
+  });
+  assert.ok(rolledHistory.sayAloudScript.length < 120, `Expected concise script, got: ${rolledHistory.sayAloudScript}`);
+  assert.match(rolledHistory.sayAloudScript, /^History:/);
+  assert.match(rolledHistory.sayAloudScript, /Artificer's Lore/);
+  assert.match(rolledHistory.sayAloudScript, /Guidance/);
+
   const fbSpec = catalog.spellsAndAttacks.find((r) => r.name === "Fireball");
   const fbAnalysis = rm.analyzeRollPotential(fbSpec, raine, party);
   assert.ok(fbAnalysis.modifiers.some((m) => m.id === "sculpt_spells"));
+  assert.ok(fbAnalysis.alreadyIncluded.includes("Base 8"));
+  assert.ok(fbAnalysis.alreadyIncluded.includes("Proficiency +3"));
+  assert.ok(fbAnalysis.alreadyIncluded.includes("INT +3"));
 
   const wisSpec = catalog.saves.find((s) => s.id === "save:wis");
   const wisAnalysis = rm.analyzeRollPotential(wisSpec, raine, party);
+  assert.ok(wisAnalysis.alreadyIncluded.includes("WIS +3"));
+  assert.ok(wisAnalysis.alreadyIncluded.includes("Proficiency +3"));
   assert.ok(wisAnalysis.modifiers.some((m) => m.id === "gnome_cunning" && m.grantsAdvantage));
   assert.ok(wisAnalysis.modifiers.some((m) => m.id === "paladin_aura" && m.flatBonus === 3));
 
