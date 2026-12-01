@@ -22,6 +22,7 @@
   let rollModalCategory = "spells";
   let rollModalSelectedId = "";
   let rollModalToggleState = new Map();
+  let rollModalCastLevels = new Map();
   let lastRollResult = null;
   let lastLiveRollCoach = null;
   let localProfileReady = false;
@@ -989,6 +990,59 @@
     return catalog.spellsAndAttacks || [];
   }
 
+  function getEffectiveRollSpec(selected, myChar) {
+    const rm = global.DnDCopilot?.RollMaximizer;
+    if (!rm || !selected) {
+      return { effectiveSpec: selected, upcastOpts: [], castLevel: null };
+    }
+    const baseOpts = rm.getUpcastOptions ? rm.getUpcastOptions(selected, myChar) : [];
+    if (baseOpts.length === 0) {
+      return { effectiveSpec: selected, upcastOpts: [], castLevel: null };
+    }
+
+    const stored = rollModalCastLevels.get(selected.id);
+    const minLvl = baseOpts[0].level;
+    const castLevel = stored != null && stored >= minLvl ? stored : minLvl;
+    const upcastOpts = [...baseOpts];
+
+    if (selected.isSpell && Number(selected.level || 0) >= 1) {
+      const highestBase = upcastOpts[upcastOpts.length - 1].level;
+      for (let lvl = highestBase + 1; lvl <= Math.min(9, castLevel); lvl++) {
+        const scaled = rm.applyUpcastToRollSpec(selected, lvl);
+        const suffix = scaled.damageFormula
+          ? ` · ${scaled.damageFormula}`
+          : scaled.upcastNote
+          ? ` · ${scaled.upcastNote}`
+          : "";
+        upcastOpts.push({
+          level: lvl,
+          remaining: null,
+          max: null,
+          damageFormula: scaled.damageFormula,
+          upcastNote: scaled.upcastNote,
+          label: `L${lvl}${suffix}`
+        });
+      }
+    }
+
+    const effectiveSpec = rm.applyUpcastToRollSpec
+      ? rm.applyUpcastToRollSpec(selected, castLevel)
+      : selected;
+    return { effectiveSpec, upcastOpts, castLevel };
+  }
+
+  function formatRollDisplayTitle(spec) {
+    if (!spec) return "";
+    const baseLvl = Number(spec.baseLevel ?? spec.level ?? 0);
+    const castLvl = Number(spec.castLevel ?? baseLvl);
+    if (castLvl > baseLvl && baseLvl > 0) {
+      return spec.kind === "item_save" && /necklace/i.test(spec.name || "")
+        ? `${spec.name} (${castLvl} beads)`
+        : `${spec.name} (L${castLvl})`;
+    }
+    return spec.name;
+  }
+
   function renderRollModal() {
     const rm = global.DnDCopilot?.RollMaximizer;
     const myChar = getActiveHeroForRolls();
@@ -1048,12 +1102,47 @@
     const selected = filtered.find((r) => r.id === rollModalSelectedId) || filtered[0];
     detailEl.classList.remove("hidden");
 
-    const analysis = rm.analyzeRollPotential(selected, myChar, store.state.party);
-    el("rollSelectedTitle").textContent = selected.name;
+    const { effectiveSpec, upcastOpts, castLevel } = getEffectiveRollSpec(selected, myChar);
+    const analysis = rm.analyzeRollPotential(effectiveSpec, myChar, store.state.party);
+    el("rollSelectedTitle").textContent = formatRollDisplayTitle(effectiveSpec);
     el("rollBaseSummary").textContent = analysis.baseSummary;
     el("rollAlreadyIncluded").innerHTML = (analysis.alreadyIncluded || [])
       .map((chip) => `<span class="roll-included-chip">✓ ${escapeHtml(chip)}</span>`)
       .join("");
+
+    const upcastBar = el("rollUpcastBar");
+    if (upcastBar) {
+      if (upcastOpts.length > 0) {
+        const barLabel = effectiveSpec.kind === "item_save" ? "🔥 Beads:" : "✨ Cast Level:";
+        const buttonsHtml = upcastOpts
+          .map((opt) => {
+            const isActive = opt.level === castLevel;
+            const isEmpty = opt.max != null && opt.remaining === 0;
+            const extraNote =
+              opt.upcastNote && !String(opt.label || "").includes(opt.upcastNote)
+                ? ` · ${opt.upcastNote}`
+                : "";
+            const slotTxt =
+              opt.max != null ? `<span class="roll-slot-pill">(${opt.remaining}/${opt.max})</span>` : "";
+            return `
+              <button type="button" class="roll-upcast-btn${isActive ? " active" : ""}${isEmpty ? " is-empty" : ""}" data-cast-level="${opt.level}">
+                <span>${escapeHtml(opt.label)}${escapeHtml(extraNote)}</span>${slotTxt}
+              </button>
+            `;
+          })
+          .join("");
+        const maxOptLvl = upcastOpts[upcastOpts.length - 1].level;
+        const moreBtn =
+          selected.isSpell && Number(selected.level || 0) >= 1 && maxOptLvl < 9
+            ? `<button type="button" class="roll-upcast-btn roll-upcast-more" data-cast-level="${maxOptLvl + 1}" title="Upcast to Level ${maxOptLvl + 1}">+ L${maxOptLvl + 1}</button>`
+            : "";
+        upcastBar.innerHTML = `<span class="roll-upcast-label">${barLabel}</span>${buttonsHtml}${moreBtn}`;
+        upcastBar.classList.remove("hidden");
+      } else {
+        upcastBar.innerHTML = "";
+        upcastBar.classList.add("hidden");
+      }
+    }
 
     if (!rollModalToggleState.has(selected.id)) {
       rollModalToggleState.set(
@@ -1070,14 +1159,18 @@
       modListEl.innerHTML = analysis.modifiers
         .map((m) => {
           const checked = activeSet.has(m.id);
-          const compactNote = rm.formatCompactModifierNote ? rm.formatCompactModifierNote(m) : m.sayThis;
+          const compactNote = rm.formatCompactModifierNote
+            ? rm.formatCompactModifierNote(m, { upcastNote: effectiveSpec.upcastNote })
+            : m.sayThis;
           const titleLow = String(m.title || "").toLowerCase();
+          const titleStem = titleLow.split("—")[0].trim();
           const badgeLow = String(m.badge || "").toLowerCase();
           const noteLow = String(compactNote || "").toLowerCase();
           const showSub =
             compactNote &&
             !titleLow.includes(noteLow) &&
-            !noteLow.startsWith(badgeLow);
+            !noteLow.startsWith(badgeLow) &&
+            (!titleStem || !noteLow.startsWith(titleStem));
           return `
             <label class="roll-mod-row">
               <input type="checkbox" data-roll-mod="${escapeHtml(m.id)}" ${checked ? "checked" : ""} />
@@ -1096,7 +1189,11 @@
 
     const resBox = el("rollResultBox");
     const copyBtn = el("btnCopyRollScript");
-    if (lastRollResult && lastRollResult.rollSpec?.id === selected.id) {
+    if (
+      lastRollResult &&
+      lastRollResult.rollSpec?.id === selected.id &&
+      Number(lastRollResult.rollSpec?.castLevel ?? 0) === Number(effectiveSpec.castLevel ?? 0)
+    ) {
       resBox.classList.remove("hidden");
       copyBtn?.classList.remove("hidden");
 
@@ -1119,11 +1216,11 @@
             <span class="roll-total-sub">${escapeHtml(d20Desc)}</span>
           </div>
         `);
-      } else if (selected.saveDc) {
+      } else if (effectiveSpec.saveDc) {
         totalPills.push(`
           <div class="roll-total-pill">
-            <span class="roll-total-num">DC ${selected.saveDc}</span>
-            <span class="roll-total-sub">${escapeHtml(selected.saveAbility || "Saving Throw")}</span>
+            <span class="roll-total-num">DC ${effectiveSpec.saveDc}</span>
+            <span class="roll-total-sub">${escapeHtml(effectiveSpec.saveAbility || "Saving Throw")}</span>
           </div>
         `);
       }
@@ -1188,8 +1285,10 @@
     const selected = allSpecs.find((r) => r.id === rollModalSelectedId);
     if (!selected) return;
 
+    const { effectiveSpec } = getEffectiveRollSpec(selected, myChar);
+    const displayAction = formatRollDisplayTitle(effectiveSpec);
     const activeSet = rollModalToggleState.get(selected.id) || null;
-    const res = rm.executeRoll(selected, myChar, store.state.party, {
+    const res = rm.executeRoll(effectiveSpec, myChar, store.state.party, {
       activeToggleIds: activeSet,
       forceAdvantage
     });
@@ -1201,19 +1300,19 @@
         fingerprint: `copilot-roll-${Date.now()}-${selected.id}`,
         timestamp: Date.now(),
         actor: myChar.name,
-        action: selected.name,
+        action: displayAction,
         kind:
-          selected.kind === "spell_attack" || selected.kind === "weapon_attack"
+          effectiveSpec.kind === "spell_attack" || effectiveSpec.kind === "weapon_attack"
             ? "attack"
-            : selected.kind === "spell_save" || selected.kind === "item_save"
+            : effectiveSpec.kind === "spell_save" || effectiveSpec.kind === "item_save"
             ? "damage"
-            : selected.kind === "initiative"
+            : effectiveSpec.kind === "initiative"
             ? "initiative"
-            : selected.kind === "save"
+            : effectiveSpec.kind === "save"
             ? "save"
             : "check",
         total: primaryTotal,
-        formula: selected.damageFormula || "",
+        formula: effectiveSpec.damageFormula || "",
         isCrit: Boolean(res.d20Result?.isCrit),
         isFumble: Boolean(res.d20Result?.isFumble),
         rawText: res.sayAloudScript
@@ -1221,12 +1320,12 @@
     ]);
 
     lastLiveRollCoach = {
-      title: `${myChar.name} · ${selected.name}${primaryTotal != null ? ` (${primaryTotal})` : ""}`,
+      title: `${myChar.name} · ${displayAction}${primaryTotal != null ? ` (${primaryTotal})` : ""}`,
       sayScript: res.sayAloudScript,
       bullets: res.activeMods.map((m) => `${m.title}${m.badge ? ` — ${m.badge}` : ""}`)
     };
     renderLiveRollCoachBanner();
-    bridge.broadcastRollCoachToast?.(`${myChar.name} · ${selected.name}`, res.sayAloudScript);
+    bridge.broadcastRollCoachToast?.(`${myChar.name} · ${displayAction}`, res.sayAloudScript);
     renderRollModal();
   }
 
@@ -3138,6 +3237,15 @@
       const btn = e.target.closest("[data-pick-roll]");
       if (!btn) return;
       rollModalSelectedId = btn.getAttribute("data-pick-roll") || "";
+      lastRollResult = null;
+      renderRollModal();
+    });
+    el("rollUpcastBar")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cast-level]");
+      if (!btn || !rollModalSelectedId) return;
+      const lvl = Number(btn.getAttribute("data-cast-level"));
+      if (!Number.isFinite(lvl) || lvl < 1) return;
+      rollModalCastLevels.set(rollModalSelectedId, lvl);
       lastRollResult = null;
       renderRollModal();
     });

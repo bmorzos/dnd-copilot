@@ -2476,6 +2476,10 @@ test("Upcast scaling, enhanced AboveVTT slash options, and compact modifier form
   assert.equal(iceL3.level, 3);
   const iceL3Analysis = rm.analyzeRollPotential(iceL3, raine, [raine]);
   assert.ok(iceL3Analysis.modifiers.some((m) => m.id === "sculpt_spells" && /4 Allies/i.test(m.title)));
+  const rolledIceL3 = rm.executeRoll(iceL3, raine, [raine], { rng: () => 0.5 });
+  assert.equal(rolledIceL3.damageResult.formula, "4d8");
+  assert.equal(rolledIceL3.damageResult.dice.length, 4);
+  assert.match(rolledIceL3.sayAloudScript, /^Rime's Binding Ice \(L3\):/);
 
   assert.equal(
     rm.buildAboveVttSlashCommand(iceL3, "damage", "normal", { minDieValue: 2, castLevel: 3 }),
@@ -2494,6 +2498,13 @@ test("Upcast scaling, enhanced AboveVTT slash options, and compact modifier form
   );
   assert.equal(rayL3.damageFormula, "2d6");
   assert.equal(rayL3.upcastNote, "4 rays total");
+  const rayL3Analysis = rm.analyzeRollPotential(rayL3, raine, [raine]);
+  assert.match(rayL3Analysis.baseSummary, /4 rays total/);
+  assert.ok(
+    rayL3Analysis.modifiers.some(
+      (m) => m.id === "rider_scorching_ray" && /4 Separate Rays/i.test(m.title) && /Roll 4× Attacks/i.test(m.badge)
+    )
+  );
 
   const necklaceOpts = rm.getUpcastOptions(
     { name: "Necklace of Fireballs", kind: "item_save", level: 3, damageFormula: "8d6", damageTypes: ["fire"] },

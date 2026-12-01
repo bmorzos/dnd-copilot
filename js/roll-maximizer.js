@@ -170,18 +170,20 @@
         ? "spell_save"
         : "spell_auto";
 
+      const lvlTag = Number(sp.level || 0) > 0 ? `L${Number(sp.level)} · ` : "Cantrip · ";
       spellsAndAttacks.push({
         id,
         category: "spells",
         name: sp.name,
         subLabel:
-          kind === "spell_attack"
+          lvlTag +
+          (kind === "spell_attack"
             ? `+${Number(myChar.spellAttackBonus || 0)} to hit${sp.damageFormula ? ` · ${sp.damageFormula}` : ""}`
             : kind === "spell_save"
             ? `DC ${Number(myChar.spellSaveDc || 10)} ${sp.saveAbility || "Save"}${sp.damageFormula ? ` · ${sp.damageFormula}` : ""}`
             : kind === "spell_check"
             ? `Ability Check (+${Math.max(0, Number(myChar.spellAttackBonus || 0) - Number(myChar.proficiencyBonus || 2) - Number(myChar.spellAttackItemBonus || 0))})`
-            : sp.damageFormula || sp.castingTime,
+            : sp.damageFormula || sp.castingTime),
         kind,
         isSpell: true,
         level: Number(sp.level || 0),
@@ -632,14 +634,15 @@
         sayThis: "Anything that fails the CON save is locked in ice—0 speed until it or another creature spends an Action to break free!"
       });
     } else if (/scorching ray/i.test(rollSpec.name)) {
+      const rays = 3 + Math.max(0, Number(rollSpec.castLevel ?? rollSpec.level ?? 2) - 2);
       modifiers.push({
         id: "rider_scorching_ray",
-        title: "Scorching Ray — 3 Separate Rays (+2d6 each)",
-        badge: "Roll 3× Attacks",
+        title: `Scorching Ray — ${rays} Separate Rays (+2d6 each)`,
+        badge: `Roll ${rays}× Attacks`,
         source: "Spell Effect",
         toggleable: true,
         defaultOn: true,
-        sayThis: "Scorching Ray fires 3 separate rays (or +1 ray per slot above L2)—each ray rolls to hit and deals 2d6 fire!"
+        sayThis: `Scorching Ray fires ${rays} separate rays—each ray rolls to hit and deals 2d6 fire!`
       });
     } else if (/fireball/i.test(rollSpec.name)) {
       modifiers.push({
@@ -874,13 +877,18 @@
 
     const baseMod = Number(rollSpec.attackBonus || 0);
     const modTxt = baseMod >= 0 ? `+${baseMod}` : `${baseMod}`;
+    const noteSuffix = rollSpec.upcastNote ? ` · ${rollSpec.upcastNote}` : "";
     let baseSummary = "";
     if (rollSpec.kind === "spell_attack" || rollSpec.kind === "weapon_attack") {
-      baseSummary = `1d20 ${modTxt} to hit${rollSpec.damageFormula ? ` · ${rollSpec.damageFormula} ${(rollSpec.damageTypes || []).join("/")}` : ""}`;
+      baseSummary = `1d20 ${modTxt} to hit${rollSpec.damageFormula ? ` · ${rollSpec.damageFormula} ${(rollSpec.damageTypes || []).join("/")}` : ""}${noteSuffix}`;
     } else if (rollSpec.kind === "spell_save" || rollSpec.kind === "item_save") {
-      baseSummary = `DC ${rollSpec.saveDc} ${rollSpec.saveAbility || ""} Save${rollSpec.damageFormula ? ` · ${rollSpec.damageFormula} ${(rollSpec.damageTypes || []).join("/")}` : ""}`;
+      baseSummary = `DC ${rollSpec.saveDc} ${rollSpec.saveAbility || ""} Save${rollSpec.damageFormula ? ` · ${rollSpec.damageFormula} ${(rollSpec.damageTypes || []).join("/")}` : ""}${noteSuffix}`;
+    } else if (rollSpec.kind === "spell_auto") {
+      const slotLvl = Number(rollSpec.castLevel || rollSpec.level || 0);
+      const slotLabel = slotLvl > 0 ? `L${slotLvl} Slot` : rollSpec.castingTime || "Spell";
+      baseSummary = `${slotLabel}${rollSpec.damageFormula ? ` · ${rollSpec.damageFormula} ${(rollSpec.damageTypes || []).join("/")}` : ""}${noteSuffix}`;
     } else {
-      baseSummary = `1d20 ${modTxt}`;
+      baseSummary = `1d20 ${modTxt}${noteSuffix}`;
     }
 
     return {
@@ -1015,7 +1023,16 @@
     };
 
     const callouts = activeMods.map((m) => formatShortSayTag(m, tagCtx)).filter(Boolean);
-    const shortName = String(rollSpec.name || "Roll").replace(/\s+Saving Throw$/i, " Save").trim();
+    const shortBase = String(rollSpec.name || "Roll").replace(/\s+Saving Throw$/i, " Save").trim();
+    const baseLvl = Number(rollSpec.baseLevel ?? rollSpec.level ?? 0);
+    const castLvl = Number(rollSpec.castLevel ?? baseLvl);
+    const isUpcasted = castLvl > baseLvl && baseLvl > 0;
+    const levelSuffix = isUpcasted
+      ? rollSpec.kind === "item_save" && /necklace/i.test(shortBase)
+        ? ` (${castLvl} beads)`
+        : ` (L${castLvl})`
+      : "";
+    const shortName = `${shortBase}${levelSuffix}`;
     const segments = [];
     if (d20Result) {
       const tag = d20Result.isCrit ? " (Nat 20!)" : d20Result.isFumble ? " (Nat 1)" : "";
