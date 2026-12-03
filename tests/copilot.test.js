@@ -2579,3 +2579,73 @@ test("Upcast scaling, enhanced AboveVTT slash options, and compact modifier form
   assert.ok(csCode.includes("EXECUTE_VTT_ROLL_BATCH"));
   assert.ok(csCode.includes("POLL_LOCAL_VTT_COMMANDS"));
 });
+
+test("Player roll resource sync (with Undo), enemy effect tracking, and Mac Bookmarklet VTT batch", () => {
+  const sb = createBrowserSandbox();
+  const store = sb.DnDCopilot.Store;
+  const BridgeHost = sb.DnDCopilot.AboveVttBridgeHost;
+
+  const raineBase = {
+    id: "141442264",
+    name: "Raine",
+    hp: { current: 48, max: 48, temp: 0 },
+    ac: 13,
+    inspiration: true,
+    concentratingOn: "",
+    conditions: [],
+    spellSlots: [
+      { level: 1, max: 4, used: 0, remaining: 4, isPact: false },
+      { level: 2, max: 3, used: 0, remaining: 3, isPact: false },
+      { level: 3, max: 3, used: 0, remaining: 3, isPact: false }
+    ]
+  };
+  store.upsertCharacter(raineBase, { manualAdd: true, forceRemote: true });
+
+  const spend = store.recordPlayerRollResources(
+    "141442264",
+    { name: "Web", isSpell: true, level: 2, castLevel: 3, concentration: true },
+    [{ id: "heroic_inspiration" }]
+  );
+  assert.equal(spend.spentSlot.level, 3);
+  assert.equal(spend.spentSlot.remaining, 2);
+  assert.equal(spend.setConcentration, "Web");
+  assert.equal(spend.spentInspiration, true);
+
+  let pc = store.state.party.find((p) => p.id === "141442264");
+  assert.equal(pc.spellSlots.find((s) => s.level === 3).remaining, 2);
+  assert.equal(pc.concentratingOn, "Web");
+  assert.equal(pc.inspiration, false);
+
+  // Remote poll with unchanged remote baseline preserves locally tracked slot spend
+  store.upsertCharacter(raineBase, { manualAdd: false, forceRemote: false });
+  pc = store.state.party.find((p) => p.id === "141442264");
+  assert.equal(pc.spellSlots.find((s) => s.level === 3).remaining, 2);
+
+  assert.equal(store.undoPlayerRollResources("141442264", spend), true);
+  pc = store.state.party.find((p) => p.id === "141442264");
+  assert.equal(pc.spellSlots.find((s) => s.level === 3).remaining, 3);
+  assert.equal(pc.concentratingOn, "");
+  assert.equal(pc.inspiration, true);
+
+  // Enemy used-effect & roll attribution tracking
+  store.addManualEnemy("Iron Golem");
+  const golem = store.state.combat.enemies.find((e) => e.name === "Iron Golem");
+  assert.ok(golem);
+  store.ingestGameLogRolls([
+    { fingerprint: "fp-dmg-1", timestamp: Date.now(), actor: "Raine", action: "Rime's Binding Ice", kind: "damage", total: 18 },
+    { fingerprint: "fp-atk-1", timestamp: Date.now(), actor: "Raine", action: "Ray of Frost", kind: "attack", total: 21 }
+  ]);
+  store.attributeRollDamageToEnemy("fp-dmg-1", golem.tokenId, 1);
+  store.attributeRollToEnemy("fp-atk-1", golem.tokenId);
+  store.recordEffectOnEnemy(golem.tokenId, "-10 ft (Ray of Frost)", "spell", null);
+  assert.equal(golem.damageTaken, 18);
+  assert.equal(golem.usedEffects.length, 3);
+  assert.equal(store.removeEnemyEffect(golem.tokenId, 2), true);
+  assert.equal(golem.usedEffects.length, 2);
+
+  // Work Mac Bookmarklet includes VTT roll batch execution
+  const bridge = new BridgeHost(store);
+  const bm = decodeURIComponent(bridge.buildBookmarkletCode("http://localhost:8765/"));
+  assert.ok(bm.includes("EXECUTE_VTT_ROLL_BATCH"));
+  assert.ok(bm.includes("chat-text"));
+});

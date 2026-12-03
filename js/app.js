@@ -25,6 +25,16 @@
   let rollModalCastLevels = new Map();
   let lastRollResult = null;
   let pendingVttRoll = null;
+  let diceCustomizerOpen = false;
+  let rollModalAnimateDice = false;
+  const recentAutoSpentSpells = new Map();
+  const DICE_PRESETS = {
+    frost: { label: "Frost", face: "#1b2e4b", edge: "#38bdf8", text: "#f0f9ff" },
+    aurora: { label: "Aurora", face: "#20193d", edge: "#a855f7", text: "#fae8ff" },
+    ember: { label: "Ember", face: "#3f1d1d", edge: "#fb923c", text: "#ffedd5" },
+    obsidian: { label: "Obsidian", face: "#18181b", edge: "#facc15", text: "#fef08a" },
+    fey: { label: "Feywild", face: "#123229", edge: "#34d399", text: "#d1fae5" }
+  };
   let lastLiveRollCoach = null;
   let localProfileReady = false;
   let localProfileSyncTimer = null;
@@ -172,6 +182,41 @@
 
     const picked = matching[matching.length - 1];
     if (!picked) return;
+
+    // Auto-update my hero's sheet if the roll came directly from AboveVTT/DDB (not already spent via Copilot modal)
+    const handledViaPending =
+      pendingVttRoll &&
+      Date.now() - pendingVttRoll.sentAt < 15000 &&
+      String(picked.action || "")
+        .toLowerCase()
+        .includes(String(pendingVttRoll.rollSpec?.name || "").toLowerCase().slice(0, 8));
+    if (!handledViaPending) {
+      const actLow = String(picked.action || "").toLowerCase();
+      const matchedSpell = (myChar.spells || []).find((sp) => {
+        const nm = String(sp?.name || "").toLowerCase();
+        return nm.length >= 3 && actLow.includes(nm) && Number(sp.level || 0) >= 1;
+      });
+      if (matchedSpell) {
+        const spendKey = `${myChar.id}:${matchedSpell.name.toLowerCase()}`;
+        const prevAt = Number(recentAutoSpentSpells.get(spendKey) || 0);
+        if (Date.now() - prevAt > 8000) {
+          recentAutoSpentSpells.set(spendKey, Date.now());
+          const lvlMatch = String(picked.action || "").match(/\(L(\d)\)/i);
+          const castLevel = lvlMatch ? Number(lvlMatch[1]) : Number(matchedSpell.level || 1);
+          store.recordPlayerRollResources(
+            myChar.id,
+            {
+              name: matchedSpell.name,
+              isSpell: true,
+              level: Number(matchedSpell.level || 1),
+              castLevel,
+              concentration: Boolean(matchedSpell.concentration)
+            },
+            []
+          );
+        }
+      }
+    }
 
     const analyzed = rm.analyzeAboveVttRoll(picked, myChar, store.state.party);
     if (!analyzed) return;
@@ -545,6 +590,41 @@
       el("playingAsLabel").textContent = "Select ★ Me on your hero →";
     }
 
+    const rm = global.DnDCopilot?.RollMaximizer;
+    const rollCatalog = myChar && rm ? rm.getRollCatalog(myChar, state.party) : null;
+    const allRollSpecs = rollCatalog
+      ? [
+          ...(rollCatalog.spellsAndAttacks || []),
+          ...(rollCatalog.saves || []),
+          ...(rollCatalog.skills || [])
+        ]
+      : [];
+
+    const quickStrip = el("quickActionStrip");
+    if (quickStrip) {
+      const slotBits = (myChar?.spellSlots || [])
+        .map((s) => `${s.isPact ? "P" : "L"}${s.level}:${s.remaining}`)
+        .join(" · ");
+      quickStrip.innerHTML = `
+        <button type="button" class="btn btn-action quick-action-btn" data-quick-roll-cat="spells">🎲 Roll Spell</button>
+        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-roll-cat="saves">🛡️ Save</button>
+        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-roll-cat="skills">🔎 Skill</button>
+        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-tab="combat">⚔️ Combat</button>
+        ${slotBits ? `<span class="quick-slots-pill" title="Remaining Spell Slots">${escapeHtml(slotBits)}</span>` : ""}
+      `;
+    }
+
+    const findMatchingRollSpec = (actionText) => {
+      const low = String(actionText || "").trim().toLowerCase();
+      if (!low || allRollSpecs.length === 0) return null;
+      return (
+        allRollSpecs.find((sp) => {
+          const nm = String(sp.name || "").trim().toLowerCase();
+          return nm.length >= 3 && (low === nm || low.includes(nm));
+        }) || null
+      );
+    };
+
     const concAlert = el("concentrationAlert");
     const rawWarn = String(state.advisor?.concentrationWarning || "").trim();
     const cleanWarn = /concentration\s+is\s+free/i.test(rawWarn) ? "" : rawWarn;
@@ -583,10 +663,17 @@
     el("advisorRecommendations").innerHTML = (state.advisor.recommendations || [])
       .map((r) => {
         const cat = getIdeaCategoryBadge(r);
-        const sayQuoteHtml = r.sayThis
-          ? `<div class="idea-say-quote">💬 <strong>Try saying:</strong> “${escapeHtml(
-              String(r.sayThis).replace(/^["“]|["”]$/g, "")
-            )}”</div>`
+        const matchedSpec = findMatchingRollSpec(r.spellOrAction);
+        const rollBtnHtml = matchedSpec
+          ? `<button type="button" class="btn btn-action idea-roll-btn" data-open-roll-id="${escapeHtml(
+              matchedSpec.id
+            )}" title="Prep & roll ${escapeHtml(matchedSpec.name)}">🎲 Roll</button>`
+          : "";
+        const cleanSay = String(r.sayThis || "").replace(/^["“]|["”]$/g, "").trim();
+        const sayQuoteHtml = cleanSay
+          ? `<div class="idea-say-quote"><span>💬 “${escapeHtml(cleanSay)}”</span><button type="button" class="btn btn-quiet idea-copy-btn" data-copy-say="${escapeHtml(
+              cleanSay
+            )}" title="Copy line">Copy</button></div>`
           : "";
         return `
         <div class="big-card">
@@ -595,7 +682,10 @@
               <span class="idea-cat-badge ${cat.cls}">${escapeHtml(cat.label)}</span>
               ${escapeHtml(r.rank)}. ${escapeHtml(r.spellOrAction)}
             </span>
-            <span class="big-card-meta">${escapeHtml(reconcileSlotInfoWithSheet(r.slotInfo, myChar))}</span>
+            <span class="big-card-meta">
+              ${escapeHtml(reconcileSlotInfoWithSheet(r.slotInfo, myChar))}
+              ${rollBtnHtml}
+            </span>
           </div>
           ${sayQuoteHtml}
           <p class="big-card-desc">${escapeHtml(r.whyBest)}</p>
@@ -668,6 +758,38 @@
       }
     }
 
+    const spellDeckEl = el("combatSpellDeck");
+    if (spellDeckEl) {
+      const combatSpecs = rollCatalog?.spellsAndAttacks || [];
+      if (combatSpecs.length > 0) {
+        spellDeckEl.classList.remove("hidden");
+        spellDeckEl.innerHTML = combatSpecs
+          .slice(0, 14)
+          .map((sp) => {
+            const isHit = sp.kind === "spell_attack" || sp.kind === "weapon_attack";
+            const isSaveDmg = (sp.kind === "spell_save" || sp.kind === "item_save") && Boolean(sp.damageFormula);
+            const tagCls = isHit ? "combat-tag-hit" : isSaveDmg ? "combat-tag-dmg" : "combat-tag-util";
+            const tagTxt = isHit ? "🎯 TO HIT" : isSaveDmg ? "💥 SAVE DMG" : "🛡️ UTILITY";
+            const statBit = isHit
+              ? `+${Number(sp.attackBonus || 0)}${sp.damageFormula ? ` · ${sp.damageFormula}` : ""}`
+              : sp.saveDc
+              ? `DC ${sp.saveDc}${sp.damageFormula ? ` · ${sp.damageFormula}` : ""}`
+              : sp.damageFormula || (sp.level ? `L${sp.level}` : sp.castingTime || "");
+            return `
+              <button type="button" class="combat-spell-chip" data-open-roll-id="${escapeHtml(sp.id)}" title="${escapeHtml(sp.subLabel || sp.name)}">
+                <span class="combat-tag ${tagCls}">${tagTxt}</span>
+                <strong>${escapeHtml(sp.name)}</strong>
+                ${statBit ? `<span style="color:var(--text-muted);">${escapeHtml(statBit)}</span>` : ""}
+              </button>
+            `;
+          })
+          .join("");
+      } else {
+        spellDeckEl.innerHTML = "";
+        spellDeckEl.classList.add("hidden");
+      }
+    }
+
     const triageEl = el("combatPartyTriage");
     if (triageEl) {
       const triageItems = (state.party || [])
@@ -723,6 +845,19 @@
             }
           }
           if (e.observedTraits?.length) notes.push(...e.observedTraits);
+          const effectsHtml =
+            Array.isArray(e.usedEffects) && e.usedEffects.length > 0
+              ? `<div class="enemy-effects-row">${e.usedEffects
+                  .map(
+                    (ef, idx) =>
+                      `<span class="enemy-effect-chip ${ef.kind === "damage" ? "is-dmg" : ""}">${escapeHtml(
+                        ef.label
+                      )}${ef.amount != null ? ` (${ef.amount})` : ""} <button type="button" class="enemy-effect-x" data-remove-enemy-effect="${escapeHtml(
+                        e.tokenId
+                      )}:${idx}" title="Clear">✕</button></span>`
+                  )
+                  .join("")}</div>`
+              : "";
 
           return `
             <div class="big-card ${selected ? "enemy-card-selected" : ""} ${
@@ -737,6 +872,7 @@
                 <span class="dmg-pill">${e.damageTaken || 0} dmg</span>
               </div>
               ${notes.length ? `<div class="enemy-sub">${escapeHtml(notes.join("  ·  "))}</div>` : ""}
+              ${effectsHtml}
               <div class="simple-row" style="flex-wrap:wrap;">
                 <button class="btn btn-quiet" data-enemy-dmg="${escapeHtml(e.tokenId)}" data-amt="5">+5</button>
                 <button class="btn btn-quiet" data-enemy-dmg="${escapeHtml(e.tokenId)}" data-amt="10">+10</button>
@@ -748,11 +884,30 @@
             e.isDefeated ? "Revive" : "Down"
           }</button>
               </div>
+              <div class="enemy-quick-tags">
+                <button type="button" class="btn btn-quiet enemy-tag-btn" data-enemy-tag="${escapeHtml(e.tokenId)}" data-tag-label="-10 ft (Ray of Frost)">+ -10 ft</button>
+                <button type="button" class="btn btn-quiet enemy-tag-btn" data-enemy-tag="${escapeHtml(e.tokenId)}" data-tag-label="0 Spd (Ice)">+ 0 Spd</button>
+                <button type="button" class="btn btn-quiet enemy-tag-btn" data-enemy-tag="${escapeHtml(e.tokenId)}" data-tag-label="Restrained (Web)">+ Web</button>
+                <button type="button" class="btn btn-quiet enemy-tag-btn" data-enemy-tag="${escapeHtml(e.tokenId)}" data-tag-label="Prone">+ Prone</button>
+                <button type="button" class="btn btn-quiet enemy-tag-btn" data-enemy-tag="${escapeHtml(e.tokenId)}" data-tag-label="__custom__">+ Used Spell/Tag</button>
+              </div>
             </div>
           `;
         })
         .join("");
     }
+
+    const getRollTypeBadge = (kind, action = "") => {
+      const k = String(kind || "").toLowerCase();
+      const aLow = String(action || "").toLowerCase();
+      if (k === "attack" || /to hit/.test(aLow)) return { cls: "badge-hit", label: "🎯 TO HIT" };
+      if (k === "damage" || /dmg|damage/.test(aLow)) return { cls: "badge-dmg", label: "💥 DMG" };
+      if (k === "save" || /save|saving/.test(aLow)) return { cls: "badge-save", label: "🛡️ SAVE" };
+      if (k === "heal" || /heal|cure/.test(aLow)) return { cls: "badge-heal", label: "💚 HEAL" };
+      if (k === "initiative" || /init/.test(aLow)) return { cls: "badge-check", label: "⚡ INIT" };
+      if (k === "check" || k === "skill") return { cls: "badge-check", label: "🎲 CHECK" };
+      return { cls: "badge-util", label: "✨ SPELL" };
+    };
 
     const cevEl = el("combatEventsList");
     const cEvents = cmb.combatEvents || [];
@@ -764,15 +919,19 @@
           .slice(-14)
           .reverse()
           .map(
-            (ev) => `
+            (ev) => {
+              const tb = getRollTypeBadge(ev.kind, ev.action);
+              return `
             <div class="combat-event-row ${ev.kind === "damage" ? "is-damage" : ""}">
               <span class="combat-event-badge">R${escapeHtml(ev.round || 1)}</span>
+              <span class="roll-type-pill ${tb.cls}">${tb.label}</span>
               <strong>${escapeHtml(ev.actor || "Table")}</strong>${
               ev.action ? ` · ${escapeHtml(ev.action)}` : ""
             }${ev.target ? ` → ${escapeHtml(ev.target)}` : ""}
               <div style="color:var(--text-soft);margin-top:2px;">${escapeHtml(ev.detail || "")}</div>
             </div>
-          `
+          `;
+            }
           )
           .join("");
       }
@@ -789,20 +948,29 @@
         .slice(-12)
         .reverse()
         .map((r) => {
-          const canApply =
+          const tb = getRollTypeBadge(r.kind, r.action);
+          const canApplyDmg =
             r.kind === "damage" && r.total != null && activeEnemy && !r.attributedTo;
+          const canTagOther =
+            r.kind !== "damage" && r.kind !== "chat" && activeEnemy && !r.attributedTo;
           return `
             <div class="roll-row">
               <div>
+                <span class="roll-type-pill ${tb.cls}">${tb.label}</span>
                 <strong>${escapeHtml(r.actor)}</strong> — ${escapeHtml(r.action)}
-                ${r.attributedTo ? `<span style="color:#f0c46c;"> (${escapeHtml(r.attributedTo)})</span>` : ""}
+                ${r.formula ? `<span style="color:var(--text-muted);font-size:12.5px;"> (${escapeHtml(r.formula)})</span>` : ""}
+                ${r.attributedTo ? `<span style="color:#f0c46c;"> · → ${escapeHtml(r.attributedTo)}</span>` : ""}
               </div>
               <div class="simple-row">
                 ${
-                  canApply
-                    ? `<button class="btn btn-action" style="padding:4px 10px;font-size:13.5px;" data-apply-roll="${escapeHtml(
+                  canApplyDmg
+                    ? `<button class="btn btn-action" style="padding:4px 10px;font-size:13px;" data-apply-roll="${escapeHtml(
                         r.fingerprint
                       )}">Apply → ${escapeHtml(activeEnemy.name.slice(0, 12))}</button>`
+                    : canTagOther
+                    ? `<button class="btn btn-quiet" style="padding:3px 9px;font-size:12.5px;" data-tag-roll="${escapeHtml(
+                        r.fingerprint
+                      )}">Tag → ${escapeHtml(activeEnemy.name.slice(0, 12))}</button>`
                     : ""
                 }
                 ${r.total != null ? `<span class="roll-num">${r.total}</span>` : ""}
@@ -1352,8 +1520,28 @@
         }
       }
 
+      const resSpend = lastRollResult.resourceSpend;
+      let resourceHtml = "";
+      if (resSpend && (resSpend.spentSlot || resSpend.setConcentration || resSpend.spentInspiration)) {
+        const resParts = [];
+        if (resSpend.spentSlot) {
+          resParts.push(
+            `-1 ${resSpend.spentSlot.isPact ? "Pact " : "L"}${resSpend.spentSlot.level} slot (${resSpend.spentSlot.remaining}/${resSpend.spentSlot.max} left)`
+          );
+        }
+        if (resSpend.setConcentration) resParts.push(`Conc: ${resSpend.setConcentration}`);
+        if (resSpend.spentInspiration) resParts.push("Used Inspiration");
+        resourceHtml = `
+          <div class="roll-resource-bar">
+            <span>✓ Sheet updated: ${escapeHtml(resParts.join(" · "))}</span>
+            <button type="button" class="btn btn-quiet" style="padding:2px 8px;font-size:11.5px;" data-undo-roll-spend="1">↩ Undo</button>
+          </div>
+        `;
+      }
+
       resBox.innerHTML = `
         ${vttBannerHtml}
+        ${resourceHtml}
         <div class="roll-result-totals">${totalPills.join("")}</div>
         <div id="rollSayAloudBox" class="roll-say-box">
           🗣️ <strong>Say:</strong> “${escapeHtml(lastRollResult.sayAloudScript)}”
@@ -1365,6 +1553,147 @@
       resBox.innerHTML = "";
       copyBtn?.classList.add("hidden");
     }
+
+    renderDiceCustomizer();
+    renderAnimatedDiceStage(
+      lastRollResult &&
+        lastRollResult.rollSpec?.id === selected.id &&
+        Number(lastRollResult.rollSpec?.castLevel ?? 0) === Number(effectiveSpec.castLevel ?? 0)
+        ? lastRollResult
+        : null
+    );
+    rollModalAnimateDice = false;
+  }
+
+  function getActiveDiceTheme() {
+    const saved = store.settings?.diceTheme;
+    if (saved && saved.face && saved.edge && saved.text) {
+      return saved;
+    }
+    return { preset: "frost", ...DICE_PRESETS.frost };
+  }
+
+  function applyDiceThemeVars() {
+    const modal = el("rollMaximizerModal");
+    if (!modal) return;
+    const theme = getActiveDiceTheme();
+    modal.style.setProperty("--die-face", theme.face);
+    modal.style.setProperty("--die-edge", theme.edge);
+    modal.style.setProperty("--die-text", theme.text);
+  }
+
+  function buildPolyDieSvg(sides, valueLabel, extraClass = "", small = false) {
+    const s = Number(sides || 20);
+    let shape = `<polygon points="50,5 90,28 90,72 50,95 10,72 10,28" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" /><polygon points="50,18 76,34 76,66 50,82 24,66 24,34" fill="none" stroke="var(--die-edge, #38bdf8)" stroke-width="1.5" opacity="0.35" />`;
+    if (s === 4) {
+      shape = `<polygon points="50,8 92,86 8,86" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
+    } else if (s === 6) {
+      shape = `<rect x="12" y="12" width="76" height="76" rx="14" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" />`;
+    } else if (s === 8) {
+      shape = `<polygon points="50,5 92,50 50,95 8,50" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" /><line x1="8" y1="50" x2="92" y2="50" stroke="var(--die-edge, #38bdf8)" stroke-width="1.5" opacity="0.35" />`;
+    } else if (s === 10 || s === 100) {
+      shape = `<polygon points="50,5 88,46 50,95 12,46" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
+    } else if (s === 12) {
+      shape = `<polygon points="50,6 93,37 77,90 23,90 7,37" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
+    }
+    const textY = s === 4 ? 66 : 57;
+    const fontSize = String(valueLabel).length >= 3 ? 22 : 28;
+    return `
+      <svg class="poly-die ${small ? "die-sm " : ""}${extraClass}" viewBox="0 0 100 100" aria-hidden="true">
+        ${shape}
+        <text x="50" y="${textY}" text-anchor="middle" fill="var(--die-text, #f0f9ff)" font-size="${fontSize}" font-weight="800" font-family="ui-sans-serif, system-ui, sans-serif">${escapeHtml(String(valueLabel))}</text>
+      </svg>
+    `;
+  }
+
+  function renderDiceCustomizer() {
+    applyDiceThemeVars();
+    const box = el("rollDiceCustomizer");
+    if (!box) return;
+    box.classList.toggle("hidden", !diceCustomizerOpen);
+    if (!diceCustomizerOpen) return;
+
+    const theme = getActiveDiceTheme();
+    const presetsHtml = Object.entries(DICE_PRESETS)
+      .map(([key, p]) => {
+        const active = theme.preset === key;
+        return `
+          <button type="button" class="dice-preset-btn${active ? " active" : ""}" data-dice-preset="${key}">
+            <span class="dice-swatch" style="background:${p.face};border-color:${p.edge};"></span>
+            ${escapeHtml(p.label)}
+          </button>
+        `;
+      })
+      .join("");
+
+    box.innerHTML = `
+      <div class="dice-preset-row">${presetsHtml}</div>
+      <div class="dice-color-pickers">
+        <label>Face <input type="color" id="diceColorFace" value="${escapeHtml(theme.face)}" /></label>
+        <label>Edge <input type="color" id="diceColorEdge" value="${escapeHtml(theme.edge)}" /></label>
+        <label>Number <input type="color" id="diceColorText" value="${escapeHtml(theme.text)}" /></label>
+        <div class="poly-die-wrap">${buildPolyDieSvg(20, 20, "", true)}</div>
+      </div>
+    `;
+  }
+
+  function renderAnimatedDiceStage(rollRes) {
+    const stage = el("rollDiceStage");
+    if (!stage) return;
+    applyDiceThemeVars();
+    if (!rollRes) {
+      stage.classList.add("hidden");
+      stage.innerHTML = "";
+      return;
+    }
+
+    const chips = [];
+    const animCls = rollModalAnimateDice ? "die-rolling" : "";
+    if (rollRes.vttDispatched) {
+      for (const cmd of rollRes.vttCommands || []) {
+        if (cmd.part === "tohit") {
+          const val = rollRes.vttHitTotal != null ? rollRes.vttHitTotal : "d20";
+          const cls = rollRes.vttHitTotal != null ? animCls : "die-pending-vtt";
+          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(20, val, cls)}<span class="poly-die-label">d20 (VTT)</span></div>`);
+        } else if (cmd.part === "damage") {
+          const m = String(cmd.rollSpec?.damageFormula || "").match(/d(\d+)/i);
+          const sides = m ? Number(m[1]) : 8;
+          const val = rollRes.vttDmgTotal != null ? rollRes.vttDmgTotal : `d${sides}`;
+          const cls = rollRes.vttDmgTotal != null ? animCls : "die-pending-vtt";
+          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(sides, val, cls, true)}<span class="poly-die-label">Dmg (VTT)</span></div>`);
+        }
+      }
+    } else {
+      if (rollRes.d20Result) {
+        const d20 = rollRes.d20Result;
+        const rawList = d20.rawD20s || [d20.chosenD20];
+        rawList.forEach((rawVal, idx) => {
+          const isChosen = rawVal === d20.chosenD20 && (idx === rawList.indexOf(d20.chosenD20));
+          const extra = isChosen && d20.isCrit ? "die-nat20" : isChosen && d20.isFumble ? "die-nat1" : animCls;
+          const opStyle = !isChosen && rawList.length > 1 ? ' style="opacity:0.45;"' : "";
+          chips.push(`<div class="poly-die-wrap"${opStyle}>${buildPolyDieSvg(20, rawVal, extra)}<span class="poly-die-label">${idx === 0 ? "d20" : "Adv/Dis"}</span></div>`);
+        });
+        for (const bd of d20.bonusDiceRolls || []) {
+          const s = bd.dice?.[0]?.sides || 4;
+          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(s, bd.total, animCls, true)}<span class="poly-die-label">+1d${s}</span></div>`);
+        }
+      }
+      if (rollRes.damageResult) {
+        for (const d of rollRes.damageResult.dice || []) {
+          const lbl = d.upgraded ? `1→${d.final}` : d.final;
+          const extra = d.upgraded ? `${animCls} die-nat20` : animCls;
+          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(d.sides, lbl, extra, true)}<span class="poly-die-label">d${d.sides}</span></div>`);
+        }
+      }
+    }
+
+    if (chips.length === 0) {
+      stage.classList.add("hidden");
+      stage.innerHTML = "";
+      return;
+    }
+    stage.classList.remove("hidden");
+    stage.innerHTML = chips.join("");
   }
 
   function openRollModal(forCharId = null) {
@@ -1373,6 +1702,20 @@
     }
     el("rollMaximizerModal")?.classList.remove("hidden");
     renderRollModal();
+  }
+
+  function openRollModalToSpec(specId) {
+    if (!specId) {
+      openRollModal();
+      return;
+    }
+    if (specId.startsWith("save:")) rollModalCategory = "saves";
+    else if (specId.startsWith("skill:")) rollModalCategory = "skills";
+    else rollModalCategory = "spells";
+    rollModalSelectedId = specId;
+    lastRollResult = null;
+    if (el("rollSearchInput")) el("rollSearchInput").value = "";
+    openRollModal();
   }
 
   async function executeSelectedRoll(forceAdvantage = false) {
@@ -1422,6 +1765,8 @@
         : { sent: false };
 
     if (vttRes?.sent) {
+      const spendRes = store.recordPlayerRollResources(myChar.id, effectiveSpec, activeMods);
+      rollModalAnimateDice = true;
       const vttResult = {
         rollSpec: effectiveSpec,
         vttDispatched: true,
@@ -1431,6 +1776,8 @@
         d20Result: null,
         damageResult: null,
         activeMods,
+        resourceSpend: spendRes,
+        resourceSpendCharId: myChar.id,
         sentAt: Date.now(),
         sayAloudScript: buildVttSayScript(effectiveSpec, null, null, activeMods)
       };
@@ -1448,11 +1795,15 @@
     }
 
     pendingVttRoll = null;
+    const spendRes = store.recordPlayerRollResources(myChar.id, effectiveSpec, activeMods);
+    rollModalAnimateDice = true;
     const res = rm.executeRoll(effectiveSpec, myChar, store.state.party, {
       activeToggleIds: activeSet,
       forceAdvantage
     });
     res.vttOfflineNotice = vttCommands.length > 0;
+    res.resourceSpend = spendRes;
+    res.resourceSpendCharId = myChar.id;
     lastRollResult = res;
 
     const primaryTotal = res.d20Result ? res.d20Result.total : res.damageResult ? res.damageResult.total : null;
@@ -2695,6 +3046,28 @@
           tog.getAttribute("data-enemy-toggle"),
           tog.getAttribute("data-field")
         );
+        return;
+      }
+      const tagBtn = e.target.closest("[data-enemy-tag]");
+      if (tagBtn) {
+        const tokenId = tagBtn.getAttribute("data-enemy-tag");
+        let label = tagBtn.getAttribute("data-tag-label") || "";
+        if (label === "__custom__") {
+          label = window.prompt("Spell, condition, or rider used on this enemy:", "Ray of Frost (-10 ft)") || "";
+        }
+        if (label.trim()) {
+          store.recordEffectOnEnemy(tokenId, label.trim(), "spell", null);
+        }
+        return;
+      }
+      const rmEff = e.target.closest("[data-remove-enemy-effect]");
+      if (rmEff) {
+        const parts = String(rmEff.getAttribute("data-remove-enemy-effect") || "").split(":");
+        const idx = Number(parts.pop());
+        const tokenId = parts.join(":");
+        if (tokenId && Number.isFinite(idx)) {
+          store.removeEnemyEffect(tokenId, idx);
+        }
       }
     });
 
@@ -2706,6 +3079,56 @@
         if (targetId) {
           store.attributeRollDamageToEnemy(btn.getAttribute("data-apply-roll"), targetId, 1);
         }
+        return;
+      }
+      const tagRollBtn = e.target.closest("[data-tag-roll]");
+      if (tagRollBtn) {
+        const targetId =
+          store.state.combat.activeTargetTokenId || store.state.combat.enemies[0]?.tokenId;
+        if (targetId) {
+          store.attributeRollToEnemy(tagRollBtn.getAttribute("data-tag-roll"), targetId);
+        }
+      }
+    });
+
+    el("quickActionStrip")?.addEventListener("click", (e) => {
+      const rollCatBtn = e.target.closest("[data-quick-roll-cat]");
+      if (rollCatBtn) {
+        rollModalCategory = rollCatBtn.getAttribute("data-quick-roll-cat") || "spells";
+        lastRollResult = null;
+        openRollModal();
+        return;
+      }
+      const tabBtn = e.target.closest("[data-quick-tab]");
+      if (tabBtn) {
+        activeTab = tabBtn.getAttribute("data-quick-tab") || "combat";
+        renderCenterFocus(store.state);
+      }
+    });
+
+    el("advisorRecommendations")?.addEventListener("click", async (e) => {
+      const rollBtn = e.target.closest("[data-open-roll-id]");
+      if (rollBtn) {
+        openRollModalToSpec(rollBtn.getAttribute("data-open-roll-id"));
+        return;
+      }
+      const copyBtn = e.target.closest("[data-copy-say]");
+      if (copyBtn) {
+        const txt = copyBtn.getAttribute("data-copy-say") || "";
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          showToast("Copied line!");
+        } catch (_) {
+          showToast(txt);
+        }
+      }
+    });
+
+    el("combatSpellDeck")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-open-roll-id]");
+      if (btn) {
+        openRollModalToSpec(btn.getAttribute("data-open-roll-id"));
       }
     });
 
@@ -3430,6 +3853,38 @@
         showToast(lastRollResult.sayAloudScript);
       }
     });
+    el("rollResultBox")?.addEventListener("click", (e) => {
+      const undoBtn = e.target.closest("[data-undo-roll-spend]");
+      if (!undoBtn || !lastRollResult?.resourceSpend) return;
+      if (store.undoPlayerRollResources(lastRollResult.resourceSpendCharId, lastRollResult.resourceSpend)) {
+        lastRollResult.resourceSpend = null;
+        showToast("Restored spell slot / resources on your sheet.");
+        renderRollModal();
+      }
+    });
+    el("btnToggleDiceCustomizer")?.addEventListener("click", () => {
+      diceCustomizerOpen = !diceCustomizerOpen;
+      renderDiceCustomizer();
+    });
+    el("rollDiceCustomizer")?.addEventListener("click", (e) => {
+      const pBtn = e.target.closest("[data-dice-preset]");
+      if (!pBtn) return;
+      const key = pBtn.getAttribute("data-dice-preset");
+      const preset = DICE_PRESETS[key];
+      if (!preset) return;
+      store.updateSettings({
+        diceTheme: { preset: key, face: preset.face, edge: preset.edge, text: preset.text }
+      });
+      renderDiceCustomizer();
+    });
+    el("rollDiceCustomizer")?.addEventListener("input", (e) => {
+      if (!e.target?.matches("input[type='color']")) return;
+      const face = el("diceColorFace")?.value || "#1b2e4b";
+      const edge = el("diceColorEdge")?.value || "#38bdf8";
+      const text = el("diceColorText")?.value || "#f0f9ff";
+      store.updateSettings({ diceTheme: { preset: "custom", face, edge, text } });
+      applyDiceThemeVars();
+    });
 
     initColumnResizers();
     if (bridge.isLocalServerContext()) {
@@ -3460,7 +3915,12 @@
   function computeLocalProfileHash(backup) {
     return JSON.stringify({
       myId: backup?.state?.myCharacterId || "",
-      partyIds: (backup?.state?.party || []).map((p) => `${p.id}:${p.hp?.current}:${p.inspiration}:${p.lastSyncedAt || 0}`),
+      partyIds: (backup?.state?.party || []).map(
+        (p) =>
+          `${p.id}:${p.hp?.current}:${p.inspiration}:${p.concentratingOn || ""}:${(p.spellSlots || [])
+            .map((s) => s.used)
+            .join(",")}:${p.lastSyncedAt || 0}`
+      ),
       groups: Object.keys(backup?.partyGroups?.groups || {}).map(
         (k) => `${k}:${(backup.partyGroups.groups[k]?.characters || []).length}`
       ),

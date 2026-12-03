@@ -173,16 +173,27 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ commands, characterId })
           });
-          if (!resp.ok) return { sent: false, via: "local-relay-error" };
-          const data = await resp.json();
-          return {
-            sent: Boolean(data?.aboveVttConnected),
-            queued: Boolean(data?.ok),
-            via: "local-relay"
-          };
-        } catch (_) {
-          return { sent: false, via: "local-relay-offline" };
-        }
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data?.aboveVttConnected) {
+              return { sent: true, queued: Boolean(data?.ok), via: "local-relay" };
+            }
+          }
+        } catch (_) {}
+      }
+      if (this.remoteWindow && !this.remoteWindow.closed) {
+        try {
+          this.remoteWindow.postMessage(
+            {
+              source: "dnd-copilot-dashboard",
+              type: "EXECUTE_VTT_ROLL_BATCH",
+              commands,
+              characterId
+            },
+            "*"
+          );
+          return { sent: true, via: "bookmarklet" };
+        } catch (_) {}
       }
       return { sent: false, via: "none" };
     }
@@ -617,6 +628,21 @@
               hd.appendChild(sp);hd.appendChild(xb);
               var bd=document.createElement('div');bd.textContent=d.sayScript||'';
               card.appendChild(hd);card.appendChild(bd);
+            }
+            if(d.type==='EXECUTE_VTT_ROLL_BATCH'&&Array.isArray(d.commands)){
+              var chatIn=document.getElementById('chat-text');
+              if(!chatIn){var lgBtn=document.getElementById('switch_gamelog');if(lgBtn){lgBtn.click();await new Promise(function(r){setTimeout(r,250);});chatIn=document.getElementById('chat-text');}}
+              if(chatIn){
+                var setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+                for(var ci=0;ci<d.commands.length;ci++){
+                  var cm=d.commands[ci];if(!cm||!cm.preview)continue;
+                  if(setter&&setter.set){setter.set.call(chatIn,cm.preview);}else{chatIn.value=cm.preview;}
+                  chatIn.dispatchEvent(new Event('input',{bubbles:true}));
+                  chatIn.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+                  if(ci<d.commands.length-1){await new Promise(function(r){setTimeout(r,350);});}
+                }
+                setTimeout(function(){send('ABOVEVTT_SNAPSHOT',snap());},900);
+              }
             }
             if(d.type==='FETCH_CHARACTER'){
               try{

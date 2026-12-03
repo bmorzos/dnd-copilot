@@ -106,7 +106,8 @@
     isFreeTierKey: false,
     autoSyncPartySheets: true,
     autoUpdateIdeas: true,
-    autoUpdatePartyFromTranscript: true
+    autoUpdatePartyFromTranscript: true,
+    diceTheme: { preset: "frost", face: "#1b2e4b", edge: "#38bdf8", text: "#f0f9ff" }
   };
 
   function createFreshSession() {
@@ -1921,6 +1922,86 @@
       return pc.inspiration;
     }
 
+    recordPlayerRollResources(charId, rollSpec, activeMods = []) {
+      const pc = this.state.party.find((p) => String(p.id) === String(charId));
+      const summary = {
+        spentSlot: null,
+        prevConcentration: pc?.concentratingOn || "",
+        setConcentration: "",
+        spentInspiration: false
+      };
+      if (!pc || !rollSpec) return summary;
+
+      let changed = false;
+      const castLevel = Number(rollSpec.castLevel ?? rollSpec.level ?? 0);
+      if (rollSpec.isSpell && castLevel >= 1) {
+        const spent = this.#spendSlotByLevelOnPc(pc, castLevel);
+        if (spent) {
+          summary.spentSlot = spent;
+          changed = true;
+        }
+      }
+
+      if (rollSpec.concentration && rollSpec.name && pc.concentratingOn !== rollSpec.name) {
+        pc.concentratingOn = rollSpec.name;
+        pc.liveTrackedAt = Date.now();
+        summary.setConcentration = rollSpec.name;
+        changed = true;
+      }
+
+      if ((activeMods || []).some((m) => m?.id === "heroic_inspiration") && pc.inspiration) {
+        pc.inspiration = false;
+        pc.liveTrackedAt = Date.now();
+        summary.spentInspiration = true;
+        changed = true;
+      }
+
+      if (changed) {
+        this.#syncActivePartyGroup();
+        this.save();
+      }
+      return summary;
+    }
+
+    undoPlayerRollResources(charId, summary) {
+      const pc = this.state.party.find((p) => String(p.id) === String(charId));
+      if (!pc || !summary) return false;
+
+      let changed = false;
+      if (summary.spentSlot && Array.isArray(pc.spellSlots)) {
+        const slot =
+          pc.spellSlots.find(
+            (s) =>
+              Number(s.level) === Number(summary.spentSlot.level) &&
+              Boolean(s.isPact) === Boolean(summary.spentSlot.isPact)
+          ) || pc.spellSlots.find((s) => Number(s.level) === Number(summary.spentSlot.level));
+        if (slot && Number(slot.used || 0) > 0) {
+          slot.used = Math.max(0, Number(slot.used) - 1);
+          slot.remaining = Math.min(slot.max, Math.max(0, slot.max - slot.used));
+          pc.liveTrackedAt = Date.now();
+          changed = true;
+        }
+      }
+
+      if (summary.setConcentration) {
+        pc.concentratingOn = String(summary.prevConcentration || "");
+        pc.liveTrackedAt = Date.now();
+        changed = true;
+      }
+
+      if (summary.spentInspiration && !pc.inspiration) {
+        pc.inspiration = true;
+        pc.liveTrackedAt = Date.now();
+        changed = true;
+      }
+
+      if (changed) {
+        this.#syncActivePartyGroup();
+        this.save();
+      }
+      return changed;
+    }
+
     adjustTempHp(charId, amount) {
       const pc = this.state.party.find((p) => String(p.id) === String(charId));
       if (!pc) return 0;
@@ -2247,6 +2328,7 @@
         lowestHitRoll: null,
         conditions: [],
         observedTraits: [],
+        usedEffects: [],
         isDefeated: false,
         isCurrentTurn: false,
         initiative: null
@@ -2333,6 +2415,7 @@
             lowestHitRoll: null,
             conditions: [],
             observedTraits: [],
+            usedEffects: [],
             isDefeated: false,
             isCurrentTurn: false,
             initiative: null
@@ -2476,6 +2559,7 @@
               lowestHitRoll: prev?.lowestHitRoll ?? null,
               conditions: Array.from(new Set([...(prev?.conditions || []), ...(inc.conditions || [])])),
               observedTraits: prev?.observedTraits || [],
+              usedEffects: prev?.usedEffects || [],
               isDefeated: prev?.isDefeated || false,
               isCurrentTurn: Boolean(inc.isCurrentTurn),
               initiative: inc.initiative
@@ -2526,6 +2610,39 @@
       return newlyAdded;
     }
 
+    recordEffectOnEnemy(tokenId, label, kind = "effect", amount = null) {
+      const enemy = this.state.combat.enemies.find((e) => e.tokenId === tokenId);
+      const cleanLabel = String(label || "").trim();
+      if (!enemy || !cleanLabel) return false;
+      enemy.usedEffects = Array.isArray(enemy.usedEffects) ? enemy.usedEffects : [];
+      if (
+        amount == null &&
+        enemy.usedEffects.some((ef) => String(ef.label || "").toLowerCase() === cleanLabel.toLowerCase())
+      ) {
+        return false;
+      }
+      enemy.usedEffects.push({
+        label: cleanLabel,
+        kind: String(kind || "effect"),
+        amount: amount != null ? Number(amount) : null,
+        ts: Date.now()
+      });
+      if (enemy.usedEffects.length > 12) {
+        enemy.usedEffects = enemy.usedEffects.slice(-12);
+      }
+      this.save();
+      return true;
+    }
+
+    removeEnemyEffect(tokenId, idx) {
+      const enemy = this.state.combat.enemies.find((e) => e.tokenId === tokenId);
+      if (!enemy || !Array.isArray(enemy.usedEffects)) return false;
+      if (idx < 0 || idx >= enemy.usedEffects.length) return false;
+      enemy.usedEffects.splice(idx, 1);
+      this.save();
+      return true;
+    }
+
     attributeRollDamageToEnemy(fingerprint, tokenId, multiplier = 1) {
       const roll = this.state.gameLog.find((r) => r.fingerprint === fingerprint);
       const enemy = this.state.combat.enemies.find((e) => e.tokenId === tokenId);
@@ -2533,7 +2650,27 @@
       const dmg = Math.max(1, Math.floor(Math.abs(Number(roll.total)) * multiplier));
       enemy.damageTaken = (enemy.damageTaken || 0) + dmg;
       roll.attributedTo = `${enemy.name} (${dmg} dmg)`;
+      enemy.usedEffects = Array.isArray(enemy.usedEffects) ? enemy.usedEffects : [];
+      enemy.usedEffects.push({
+        label: roll.action || "Damage",
+        kind: "damage",
+        amount: dmg,
+        ts: Date.now()
+      });
+      if (enemy.usedEffects.length > 12) {
+        enemy.usedEffects = enemy.usedEffects.slice(-12);
+      }
       this.save();
+    }
+
+    attributeRollToEnemy(fingerprint, tokenId, note = "") {
+      const roll = this.state.gameLog.find((r) => r.fingerprint === fingerprint);
+      const enemy = this.state.combat.enemies.find((e) => e.tokenId === tokenId);
+      if (!roll || !enemy) return false;
+      const label = note ? `${roll.action || "Action"} (${note})` : roll.action || "Action";
+      roll.attributedTo = enemy.name;
+      this.recordEffectOnEnemy(tokenId, label, roll.kind || "spell", roll.total);
+      return true;
     }
 
     recordUsage(inputTokens, outputTokens, modelId) {

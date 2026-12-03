@@ -160,6 +160,8 @@
           </div>
         </div>
 
+        <div id="quickActionStrip" class="quick-action-strip"></div>
+
         <div id="concentrationAlert" class="alert-box hidden"></div>
         <div id="pastSessionTieInBox" class="past-tiein-box hidden"></div>
         <p id="advisorOverview" class="lead-text">
@@ -225,6 +227,7 @@
         </div>
 
         <div id="myCombatStatsBar" class="combat-stats-strip hidden"></div>
+        <div id="combatSpellDeck" class="combat-spell-deck hidden"></div>
         <div id="combatPartyTriage" class="combat-triage-box hidden"></div>
         <div id="liveRollCoachBanner" class="live-roll-coach-banner hidden"></div>
         <div id="initiativeStrip" class="init-strip hidden"></div>
@@ -664,9 +667,10 @@
   <div id="rollMaximizerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card roll-modal-card">
       <div class="modal-header">
-        <div class="simple-row" style="gap:10px;">
+        <div class="simple-row" style="gap:10px;flex-wrap:wrap;">
           <h2>🎲 Roll &amp; Full Potential Coach</h2>
           <span id="rollModalHeroLabel" class="roll-hero-badge"></span>
+          <button id="btnToggleDiceCustomizer" type="button" class="btn btn-quiet roll-dice-theme-btn" title="Customize your animated dice">🎨 Dice</button>
         </div>
         <button class="btn-close" data-close-modal="rollMaximizerModal">✕</button>
       </div>
@@ -706,6 +710,8 @@
               <button id="btnCopyRollScript" type="button" class="btn btn-quiet hidden">📋 Copy</button>
             </div>
 
+            <div id="rollDiceCustomizer" class="dice-customizer hidden"></div>
+            <div id="rollDiceStage" class="dice-stage hidden"></div>
             <div id="rollResultBox" class="roll-result-box hidden"></div>
           </div>
         </div>
