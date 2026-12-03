@@ -25,16 +25,7 @@
   let rollModalCastLevels = new Map();
   let lastRollResult = null;
   let pendingVttRoll = null;
-  let diceCustomizerOpen = false;
-  let rollModalAnimateDice = false;
   const recentAutoSpentSpells = new Map();
-  const DICE_PRESETS = {
-    frost: { label: "Frost", face: "#1b2e4b", edge: "#38bdf8", text: "#f0f9ff" },
-    aurora: { label: "Aurora", face: "#20193d", edge: "#a855f7", text: "#fae8ff" },
-    ember: { label: "Ember", face: "#3f1d1d", edge: "#fb923c", text: "#ffedd5" },
-    obsidian: { label: "Obsidian", face: "#18181b", edge: "#facc15", text: "#fef08a" },
-    fey: { label: "Feywild", face: "#123229", edge: "#34d399", text: "#d1fae5" }
-  };
   let lastLiveRollCoach = null;
   let localProfileReady = false;
   let localProfileSyncTimer = null;
@@ -1553,147 +1544,6 @@
       resBox.innerHTML = "";
       copyBtn?.classList.add("hidden");
     }
-
-    renderDiceCustomizer();
-    renderAnimatedDiceStage(
-      lastRollResult &&
-        lastRollResult.rollSpec?.id === selected.id &&
-        Number(lastRollResult.rollSpec?.castLevel ?? 0) === Number(effectiveSpec.castLevel ?? 0)
-        ? lastRollResult
-        : null
-    );
-    rollModalAnimateDice = false;
-  }
-
-  function getActiveDiceTheme() {
-    const saved = store.settings?.diceTheme;
-    if (saved && saved.face && saved.edge && saved.text) {
-      return saved;
-    }
-    return { preset: "frost", ...DICE_PRESETS.frost };
-  }
-
-  function applyDiceThemeVars() {
-    const modal = el("rollMaximizerModal");
-    if (!modal) return;
-    const theme = getActiveDiceTheme();
-    modal.style.setProperty("--die-face", theme.face);
-    modal.style.setProperty("--die-edge", theme.edge);
-    modal.style.setProperty("--die-text", theme.text);
-  }
-
-  function buildPolyDieSvg(sides, valueLabel, extraClass = "", small = false) {
-    const s = Number(sides || 20);
-    let shape = `<polygon points="50,5 90,28 90,72 50,95 10,72 10,28" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" /><polygon points="50,18 76,34 76,66 50,82 24,66 24,34" fill="none" stroke="var(--die-edge, #38bdf8)" stroke-width="1.5" opacity="0.35" />`;
-    if (s === 4) {
-      shape = `<polygon points="50,8 92,86 8,86" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
-    } else if (s === 6) {
-      shape = `<rect x="12" y="12" width="76" height="76" rx="14" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" />`;
-    } else if (s === 8) {
-      shape = `<polygon points="50,5 92,50 50,95 8,50" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" /><line x1="8" y1="50" x2="92" y2="50" stroke="var(--die-edge, #38bdf8)" stroke-width="1.5" opacity="0.35" />`;
-    } else if (s === 10 || s === 100) {
-      shape = `<polygon points="50,5 88,46 50,95 12,46" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
-    } else if (s === 12) {
-      shape = `<polygon points="50,6 93,37 77,90 23,90 7,37" fill="var(--die-face, #1b2e4b)" stroke="var(--die-edge, #38bdf8)" stroke-width="4" stroke-linejoin="round" />`;
-    }
-    const textY = s === 4 ? 66 : 57;
-    const fontSize = String(valueLabel).length >= 3 ? 22 : 28;
-    return `
-      <svg class="poly-die ${small ? "die-sm " : ""}${extraClass}" viewBox="0 0 100 100" aria-hidden="true">
-        ${shape}
-        <text x="50" y="${textY}" text-anchor="middle" fill="var(--die-text, #f0f9ff)" font-size="${fontSize}" font-weight="800" font-family="ui-sans-serif, system-ui, sans-serif">${escapeHtml(String(valueLabel))}</text>
-      </svg>
-    `;
-  }
-
-  function renderDiceCustomizer() {
-    applyDiceThemeVars();
-    const box = el("rollDiceCustomizer");
-    if (!box) return;
-    box.classList.toggle("hidden", !diceCustomizerOpen);
-    if (!diceCustomizerOpen) return;
-
-    const theme = getActiveDiceTheme();
-    const presetsHtml = Object.entries(DICE_PRESETS)
-      .map(([key, p]) => {
-        const active = theme.preset === key;
-        return `
-          <button type="button" class="dice-preset-btn${active ? " active" : ""}" data-dice-preset="${key}">
-            <span class="dice-swatch" style="background:${p.face};border-color:${p.edge};"></span>
-            ${escapeHtml(p.label)}
-          </button>
-        `;
-      })
-      .join("");
-
-    box.innerHTML = `
-      <div class="dice-preset-row">${presetsHtml}</div>
-      <div class="dice-color-pickers">
-        <label>Face <input type="color" id="diceColorFace" value="${escapeHtml(theme.face)}" /></label>
-        <label>Edge <input type="color" id="diceColorEdge" value="${escapeHtml(theme.edge)}" /></label>
-        <label>Number <input type="color" id="diceColorText" value="${escapeHtml(theme.text)}" /></label>
-        <div class="poly-die-wrap">${buildPolyDieSvg(20, 20, "", true)}</div>
-      </div>
-    `;
-  }
-
-  function renderAnimatedDiceStage(rollRes) {
-    const stage = el("rollDiceStage");
-    if (!stage) return;
-    applyDiceThemeVars();
-    if (!rollRes) {
-      stage.classList.add("hidden");
-      stage.innerHTML = "";
-      return;
-    }
-
-    const chips = [];
-    const animCls = rollModalAnimateDice ? "die-rolling" : "";
-    if (rollRes.vttDispatched) {
-      for (const cmd of rollRes.vttCommands || []) {
-        if (cmd.part === "tohit") {
-          const val = rollRes.vttHitTotal != null ? rollRes.vttHitTotal : "d20";
-          const cls = rollRes.vttHitTotal != null ? animCls : "die-pending-vtt";
-          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(20, val, cls)}<span class="poly-die-label">d20 (VTT)</span></div>`);
-        } else if (cmd.part === "damage") {
-          const m = String(cmd.rollSpec?.damageFormula || "").match(/d(\d+)/i);
-          const sides = m ? Number(m[1]) : 8;
-          const val = rollRes.vttDmgTotal != null ? rollRes.vttDmgTotal : `d${sides}`;
-          const cls = rollRes.vttDmgTotal != null ? animCls : "die-pending-vtt";
-          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(sides, val, cls, true)}<span class="poly-die-label">Dmg (VTT)</span></div>`);
-        }
-      }
-    } else {
-      if (rollRes.d20Result) {
-        const d20 = rollRes.d20Result;
-        const rawList = d20.rawD20s || [d20.chosenD20];
-        rawList.forEach((rawVal, idx) => {
-          const isChosen = rawVal === d20.chosenD20 && (idx === rawList.indexOf(d20.chosenD20));
-          const extra = isChosen && d20.isCrit ? "die-nat20" : isChosen && d20.isFumble ? "die-nat1" : animCls;
-          const opStyle = !isChosen && rawList.length > 1 ? ' style="opacity:0.45;"' : "";
-          chips.push(`<div class="poly-die-wrap"${opStyle}>${buildPolyDieSvg(20, rawVal, extra)}<span class="poly-die-label">${idx === 0 ? "d20" : "Adv/Dis"}</span></div>`);
-        });
-        for (const bd of d20.bonusDiceRolls || []) {
-          const s = bd.dice?.[0]?.sides || 4;
-          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(s, bd.total, animCls, true)}<span class="poly-die-label">+1d${s}</span></div>`);
-        }
-      }
-      if (rollRes.damageResult) {
-        for (const d of rollRes.damageResult.dice || []) {
-          const lbl = d.upgraded ? `1→${d.final}` : d.final;
-          const extra = d.upgraded ? `${animCls} die-nat20` : animCls;
-          chips.push(`<div class="poly-die-wrap">${buildPolyDieSvg(d.sides, lbl, extra, true)}<span class="poly-die-label">d${d.sides}</span></div>`);
-        }
-      }
-    }
-
-    if (chips.length === 0) {
-      stage.classList.add("hidden");
-      stage.innerHTML = "";
-      return;
-    }
-    stage.classList.remove("hidden");
-    stage.innerHTML = chips.join("");
   }
 
   function openRollModal(forCharId = null) {
@@ -1766,7 +1616,6 @@
 
     if (vttRes?.sent) {
       const spendRes = store.recordPlayerRollResources(myChar.id, effectiveSpec, activeMods);
-      rollModalAnimateDice = true;
       const vttResult = {
         rollSpec: effectiveSpec,
         vttDispatched: true,
@@ -1796,7 +1645,6 @@
 
     pendingVttRoll = null;
     const spendRes = store.recordPlayerRollResources(myChar.id, effectiveSpec, activeMods);
-    rollModalAnimateDice = true;
     const res = rm.executeRoll(effectiveSpec, myChar, store.state.party, {
       activeToggleIds: activeSet,
       forceAdvantage
@@ -2254,13 +2102,28 @@
     el("partyGroupNameInput").value = activeGroup === "__demo__" ? "B.U.G.S." : activeGroup;
     const urlsEl = el("characterUrlsInput");
     if (urlsEl) {
-      const savedUrls = (store.state.party || [])
-        .filter((pc) => pc && !String(pc.id || "").startsWith("demo-"))
-        .map((pc) => resolveCharacterSheetUrl(pc) || (/^\d+$/.test(String(pc.id || "")) ? String(pc.id) : ""))
-        .filter(Boolean);
-      if (savedUrls.length > 0) {
-        urlsEl.value = savedUrls.join("\n");
-        urlsEl.rows = Math.min(7, Math.max(3, savedUrls.length));
+      const seenIds = new Set();
+      const mergedUrls = [];
+      const pushUrl = (u) => {
+        const cid = bridge.extractCharacterId(u) || String(u || "").trim();
+        if (!cid || seenIds.has(cid)) return;
+        seenIds.add(cid);
+        mergedUrls.push(String(u).trim());
+      };
+      for (const pc of store.state.party || []) {
+        if (!pc || String(pc.id || "").startsWith("demo-")) continue;
+        const u = resolveCharacterSheetUrl(pc) || (/^\d+$/.test(String(pc.id || "")) ? String(pc.id) : "");
+        if (u) pushUrl(u);
+      }
+      if (activeGroup === "B.U.G.S." || activeGroup === "__demo__") {
+        for (const r of store.defaultBugsRoster || []) {
+          if (store.isCharacterExcluded(r.id, r.name)) continue;
+          pushUrl(r.url);
+        }
+      }
+      if (mergedUrls.length > 0) {
+        urlsEl.value = mergedUrls.join("\n");
+        urlsEl.rows = Math.min(7, Math.max(3, mergedUrls.length));
       } else {
         urlsEl.rows = 3;
       }
@@ -3875,29 +3738,6 @@
         showToast("Restored spell slot / resources on your sheet.");
         renderRollModal();
       }
-    });
-    el("btnToggleDiceCustomizer")?.addEventListener("click", () => {
-      diceCustomizerOpen = !diceCustomizerOpen;
-      renderDiceCustomizer();
-    });
-    el("rollDiceCustomizer")?.addEventListener("click", (e) => {
-      const pBtn = e.target.closest("[data-dice-preset]");
-      if (!pBtn) return;
-      const key = pBtn.getAttribute("data-dice-preset");
-      const preset = DICE_PRESETS[key];
-      if (!preset) return;
-      store.updateSettings({
-        diceTheme: { preset: key, face: preset.face, edge: preset.edge, text: preset.text }
-      });
-      renderDiceCustomizer();
-    });
-    el("rollDiceCustomizer")?.addEventListener("input", (e) => {
-      if (!e.target?.matches("input[type='color']")) return;
-      const face = el("diceColorFace")?.value || "#1b2e4b";
-      const edge = el("diceColorEdge")?.value || "#38bdf8";
-      const text = el("diceColorText")?.value || "#f0f9ff";
-      store.updateSettings({ diceTheme: { preset: "custom", face, edge, text } });
-      applyDiceThemeVars();
     });
 
     initColumnResizers();

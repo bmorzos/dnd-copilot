@@ -91,6 +91,9 @@
           }
           if (data.type === "BOOKMARKLET_HELLO") {
             this.onToast("Connected to AboveVTT / D&D Beyond via Bookmarklet Bridge!");
+            if (this.store.settings?.autoSyncPartySheets !== false) {
+              this.refreshAllPartySheets(true, false).catch(() => {});
+            }
           }
         } else if (data.type === "CHARACTER_JSON_RESPONSE") {
           const pending = this.pendingCharRequests.get(String(data.requestId));
@@ -364,6 +367,12 @@
         return null;
       }
       this.store.upsertCharacter(parsed, { manualAdd, forceRemote });
+      if (
+        String(parsed.id) === "141442264" &&
+        (!this.store.state.myCharacterId || String(this.store.state.myCharacterId).startsWith("demo-"))
+      ) {
+        this.store.setMyCharacter("141442264");
+      }
       if (!silent) {
         this.onToast(`Synced ${parsed.name} (${parsed.classSummary})!`);
       }
@@ -381,6 +390,17 @@
         if (cid && !seenIds.has(cid)) {
           seenIds.add(cid);
           ids.push(cid);
+        }
+      }
+
+      const activeGroup = this.store.getActivePartyGroupName?.() || this.store.partyGroups?.activeGroupName;
+      if (ids.length === 0 && activeGroup === "B.U.G.S.") {
+        for (const r of this.store.defaultBugsRoster || []) {
+          if (this.store.isCharacterExcluded?.(r.id, r.name)) continue;
+          if (r.id && !seenIds.has(r.id)) {
+            seenIds.add(r.id);
+            ids.push(r.id);
+          }
         }
       }
 

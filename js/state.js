@@ -11,6 +11,14 @@
   const DEFAULT_PARTY_GROUP = "B.U.G.S.";
   const DEFAULT_BUGS_EXCLUDED_NAMES = ["drone", "thenoeght", "theno", "zahra"];
   const DEFAULT_BUGS_EXCLUDED_IDS = ["46609350", "154372629"];
+  const DEFAULT_BUGS_ROSTER = [
+    { id: "141442264", name: "Raine", url: "https://www.dndbeyond.com/characters/141442264" },
+    { id: "141442258", name: "Bone Hawk", url: "https://www.dndbeyond.com/characters/141442258" },
+    { id: "141633061", name: "Gonloar", url: "https://www.dndbeyond.com/characters/141633061" },
+    { id: "141442256", name: "Lusomorris", url: "https://www.dndbeyond.com/characters/141442256" },
+    { id: "156978335", name: "Munder", url: "https://www.dndbeyond.com/characters/156978335" },
+    { id: "162617939", name: "Patty the Willing", url: "https://www.dndbeyond.com/characters/162617939" }
+  ];
 
   function isDemoCharId(id) {
     return String(id || "").startsWith("demo-");
@@ -106,8 +114,7 @@
     isFreeTierKey: false,
     autoSyncPartySheets: true,
     autoUpdateIdeas: true,
-    autoUpdatePartyFromTranscript: true,
-    diceTheme: { preset: "frost", face: "#1b2e4b", edge: "#38bdf8", text: "#f0f9ff" }
+    autoUpdatePartyFromTranscript: true
   };
 
   function createFreshSession() {
@@ -663,6 +670,7 @@
   class CopilotStore {
     constructor() {
       this.listeners = new Set();
+      this.defaultBugsRoster = DEFAULT_BUGS_ROSTER;
       this.settings = this.#loadSettings();
       this.state = this.#loadSession();
       this.partyGroups = this.#loadPartyGroups();

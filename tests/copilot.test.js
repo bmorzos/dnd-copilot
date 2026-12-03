@@ -2648,4 +2648,12 @@ test("Player roll resource sync (with Undo), enemy effect tracking, and Mac Book
   const bm = decodeURIComponent(bridge.buildBookmarkletCode("http://localhost:8765/"));
   assert.ok(bm.includes("EXECUTE_VTT_ROLL_BATCH"));
   assert.ok(bm.includes("chat-text"));
+
+  // Hardcoded B.U.G.S. roster + removed 🎨 Dice panel
+  assert.equal(store.defaultBugsRoster.length, 6);
+  assert.equal(store.defaultBugsRoster[0].id, "141442264");
+  assert.equal(store.defaultBugsRoster[5].id, "162617939");
+  const htmlCode = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  assert.ok(!htmlCode.includes("btnToggleDiceCustomizer"));
+  assert.ok(!htmlCode.includes("rollDiceStage"));
 });
