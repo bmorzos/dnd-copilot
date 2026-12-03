@@ -1403,6 +1403,47 @@
     return mod.badge ? `${String(mod.title || "").split("—")[0].trim()} (${mod.badge})` : String(mod.title || "");
   }
 
+  function buildAboveVttCmdOptions(rollSpec, activeMods = [], rollMode = "normal") {
+    let flatBonus = 0;
+    const diceBonuses = [];
+    let setD20To = null;
+    let minDieValue = 1;
+    let extraDamageDice = "";
+    let damageFlatBonus = 0;
+    const dmgTypesLow = (rollSpec?.damageTypes || []).map((t) => String(t).toLowerCase());
+
+    for (const m of Array.isArray(activeMods) ? activeMods : []) {
+      if (!m) continue;
+      if (m.flatBonus) flatBonus += Number(m.flatBonus);
+      if (m.diceBonus) diceBonuses.push(m.diceBonus);
+      if (m.setD20To != null) setD20To = Number(m.setD20To);
+      if (
+        m.minDieValue > 1 &&
+        (!m.minDieDamageTypes?.length ||
+          m.minDieDamageTypes.some((t) => dmgTypesLow.includes(String(t).toLowerCase())))
+      ) {
+        minDieValue = Math.max(minDieValue, Number(m.minDieValue));
+      }
+      if (m.damageDiceBonus && !extraDamageDice) {
+        extraDamageDice = m.damageDiceBonus;
+      }
+      if (m.damageFlatBonus) {
+        damageFlatBonus += Number(m.damageFlatBonus);
+      }
+    }
+
+    return {
+      flatBonus,
+      diceBonus: diceBonuses[0] || "",
+      setD20To,
+      minDieValue,
+      extraDamageDice,
+      damageFlatBonus,
+      rollMode,
+      castLevel: rollSpec?.castLevel ?? rollSpec?.level ?? null
+    };
+  }
+
   function buildAboveVttSlashCommand(rollSpec, part = "tohit", mode = "normal", options = {}) {
     if (!rollSpec || typeof rollSpec !== "object") return null;
 
@@ -1524,6 +1565,8 @@
     applyUpcastToRollSpec,
     getUpcastOptions,
     formatCompactModifierNote,
+    formatShortSayTag,
+    buildAboveVttCmdOptions,
     buildAboveVttSlashCommand
   };
 })(window);

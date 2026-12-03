@@ -24,6 +24,7 @@
   let rollModalToggleState = new Map();
   let rollModalCastLevels = new Map();
   let lastRollResult = null;
+  let pendingVttRoll = null;
   let lastLiveRollCoach = null;
   let localProfileReady = false;
   let localProfileSyncTimer = null;
@@ -104,6 +105,27 @@
     });
   }
 
+  function buildVttSayScript(spec, hitTotal, dmgTotal, mods = []) {
+    const rm = global.DnDCopilot?.RollMaximizer;
+    const shortName = formatRollDisplayTitle(spec).replace(/\s+Saving Throw$/i, " Save").trim();
+    const parts = [];
+    if (hitTotal != null) {
+      const verb = spec?.kind === "spell_attack" || spec?.kind === "weapon_attack" ? " to hit" : "";
+      parts.push(`${hitTotal}${verb}`);
+    } else if (spec?.saveDc) {
+      parts.push(`DC ${spec.saveDc}${spec.saveAbility ? ` ${spec.saveAbility}` : ""}`);
+    }
+    if (dmgTotal != null) {
+      const dmgType = (spec?.damageTypes || [])[0] || "";
+      parts.push(`${dmgTotal}${dmgType ? ` ${dmgType}` : ""} dmg`);
+    }
+    const headline = parts.length ? `${shortName}: ${parts.join(", ")}` : `${shortName}: Sent to AboveVTT`;
+    const tags = (mods || [])
+      .map((m) => (rm?.formatShortSayTag ? rm.formatShortSayTag(m, { upcastNote: spec?.upcastNote || "" }) : ""))
+      .filter(Boolean);
+    return tags.length ? `${headline} — ${tags.join(", ")}` : headline;
+  }
+
   function handleIncomingAboveVttRolls(newRolls) {
     const rm = global.DnDCopilot?.RollMaximizer;
     const myChar = getActiveHeroForRolls();
@@ -118,6 +140,36 @@
         (myFirst.length >= 3 && actorLow.includes(myFirst))
       );
     });
+
+    if (pendingVttRoll && Date.now() - pendingVttRoll.sentAt < 15000 && matching.length > 0) {
+      let updatedPending = false;
+      const specNameLow = String(pendingVttRoll.rollSpec?.name || "").toLowerCase();
+      for (const r of matching) {
+        const actLow = String(r.action || "").toLowerCase();
+        const sameAction = specNameLow && (actLow.includes(specNameLow) || specNameLow.includes(actLow));
+        const veryRecent = Date.now() - pendingVttRoll.sentAt < 8000;
+        if (!sameAction && !veryRecent) continue;
+        if (r.kind === "damage" && r.total != null) {
+          pendingVttRoll.vttDmgTotal = r.total;
+          updatedPending = true;
+        } else if (r.total != null) {
+          pendingVttRoll.vttHitTotal = r.total;
+          updatedPending = true;
+        }
+      }
+      if (updatedPending) {
+        pendingVttRoll.sayAloudScript = buildVttSayScript(
+          pendingVttRoll.rollSpec,
+          pendingVttRoll.vttHitTotal,
+          pendingVttRoll.vttDmgTotal,
+          pendingVttRoll.activeMods
+        );
+        if (lastRollResult === pendingVttRoll && !el("rollMaximizerModal")?.classList.contains("hidden")) {
+          renderRollModal();
+        }
+      }
+    }
+
     const picked = matching[matching.length - 1];
     if (!picked) return;
 
@@ -1198,64 +1250,115 @@
       copyBtn?.classList.remove("hidden");
 
       const totalPills = [];
-      if (lastRollResult.d20Result) {
-        const d20 = lastRollResult.d20Result;
-        const d20Desc =
-          d20.mode === "flat-10"
-            ? `Clockwork 10${d20.baseMod >= 0 ? `+${d20.baseMod}` : d20.baseMod}`
-            : `d20(${d20.rawD20s.join(",")}${d20.mode !== "normal" ? `→${d20.chosenD20}` : ""})${
-                d20.baseMod >= 0 ? `+${d20.baseMod}` : d20.baseMod
-              }${d20.flatExtra ? `+${d20.flatExtra}` : ""}${
-                d20.bonusDiceRolls.length
-                  ? `+${d20.bonusDiceRolls.map((b) => b.total).join("+")}`
-                  : ""
-              }`;
-        totalPills.push(`
-          <div class="roll-total-pill">
-            <span class="roll-total-num">${d20.total}${d20.isCrit ? " 🎯" : ""}</span>
-            <span class="roll-total-sub">${escapeHtml(d20Desc)}</span>
-          </div>
-        `);
-      } else if (effectiveSpec.saveDc) {
-        totalPills.push(`
-          <div class="roll-total-pill">
-            <span class="roll-total-num">DC ${effectiveSpec.saveDc}</span>
-            <span class="roll-total-sub">${escapeHtml(effectiveSpec.saveAbility || "Saving Throw")}</span>
-          </div>
-        `);
-      }
+      let vttBannerHtml = "";
+      let vttOfflineHtml = "";
 
-      if (lastRollResult.damageResult) {
-        const dmg = lastRollResult.damageResult;
-        const typeLabel = (dmg.damageTypes || []).join("/") || "damage";
-        const diceHtml = (dmg.dice || [])
-          .map((d) =>
-            d.upgraded
-              ? `<span class="die-chip die-upgraded" title="Elemental Adept upgraded 1 → 2">1→${d.final}</span>`
-              : `<span class="die-chip ${dmg.isCrit ? "die-crit" : ""}">${d.final}</span>`
-          )
-          .join("");
-        const extraDiceHtml = (dmg.extraDamageRolls || [])
-          .flatMap((er) =>
-            (er.dice || []).map(
-              (d) => `<span class="die-chip">+${d.final} ${escapeHtml(er.type)}</span>`
-            )
-          )
-          .join("");
-        totalPills.push(`
-          <div class="roll-total-pill">
-            <span class="roll-total-num">${dmg.total} ${escapeHtml(typeLabel)}</span>
-            <span class="roll-total-sub">${escapeHtml(dmg.formula)}${dmg.isCrit ? " (CRIT 2× Dice!)" : ""}</span>
+      if (lastRollResult.vttDispatched) {
+        const cmdPills = (lastRollResult.vttCommands || [])
+          .map((c) => (c.preview ? `<span class="roll-vtt-cmd">${escapeHtml(c.preview)}</span>` : ""))
+          .join(" ");
+        vttBannerHtml = `
+          <div class="roll-vtt-status">
+            <span>✓ Sent to AboveVTT Game Log (visible to DM &amp; party)</span>
+            <span>${cmdPills}</span>
           </div>
-          <div class="roll-dice-row">${diceHtml}${extraDiceHtml}</div>
-        `);
+        `;
+        const hitCmd = (lastRollResult.vttCommands || []).find((c) => c.part === "tohit");
+        const dmgCmd = (lastRollResult.vttCommands || []).find((c) => c.part === "damage");
+        if (hitCmd) {
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">${lastRollResult.vttHitTotal != null ? lastRollResult.vttHitTotal : "Sent →"}</span>
+              <span class="roll-total-sub">${escapeHtml(lastRollResult.vttHitTotal != null ? "VTT Rolled" : "Rolling in AboveVTT")}</span>
+            </div>
+          `);
+        } else if (effectiveSpec.saveDc) {
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">DC ${effectiveSpec.saveDc}</span>
+              <span class="roll-total-sub">${escapeHtml(effectiveSpec.saveAbility || "Saving Throw")}</span>
+            </div>
+          `);
+        }
+        if (dmgCmd) {
+          const typeLabel = (effectiveSpec.damageTypes || []).join("/") || "damage";
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">${
+                lastRollResult.vttDmgTotal != null
+                  ? `${lastRollResult.vttDmgTotal} ${escapeHtml(typeLabel)}`
+                  : `VTT ${escapeHtml(effectiveSpec.damageFormula || "Dmg")}`
+              }</span>
+              <span class="roll-total-sub">${escapeHtml(effectiveSpec.damageFormula || "")}</span>
+            </div>
+          `);
+        }
+      } else {
+        if (lastRollResult.d20Result) {
+          const d20 = lastRollResult.d20Result;
+          const d20Desc =
+            d20.mode === "flat-10"
+              ? `Clockwork 10${d20.baseMod >= 0 ? `+${d20.baseMod}` : d20.baseMod}`
+              : `d20(${d20.rawD20s.join(",")}${d20.mode !== "normal" ? `→${d20.chosenD20}` : ""})${
+                  d20.baseMod >= 0 ? `+${d20.baseMod}` : d20.baseMod
+                }${d20.flatExtra ? `+${d20.flatExtra}` : ""}${
+                  d20.bonusDiceRolls.length
+                    ? `+${d20.bonusDiceRolls.map((b) => b.total).join("+")}`
+                    : ""
+                }`;
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">${d20.total}${d20.isCrit ? " 🎯" : ""}</span>
+              <span class="roll-total-sub">${escapeHtml(d20Desc)}</span>
+            </div>
+          `);
+        } else if (effectiveSpec.saveDc) {
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">DC ${effectiveSpec.saveDc}</span>
+              <span class="roll-total-sub">${escapeHtml(effectiveSpec.saveAbility || "Saving Throw")}</span>
+            </div>
+          `);
+        }
+
+        if (lastRollResult.damageResult) {
+          const dmg = lastRollResult.damageResult;
+          const typeLabel = (dmg.damageTypes || []).join("/") || "damage";
+          const diceHtml = (dmg.dice || [])
+            .map((d) =>
+              d.upgraded
+                ? `<span class="die-chip die-upgraded" title="Elemental Adept upgraded 1 → 2">1→${d.final}</span>`
+                : `<span class="die-chip ${dmg.isCrit ? "die-crit" : ""}">${d.final}</span>`
+            )
+            .join("");
+          const extraDiceHtml = (dmg.extraDamageRolls || [])
+            .flatMap((er) =>
+              (er.dice || []).map(
+                (d) => `<span class="die-chip">+${d.final} ${escapeHtml(er.type)}</span>`
+              )
+            )
+            .join("");
+          totalPills.push(`
+            <div class="roll-total-pill">
+              <span class="roll-total-num">${dmg.total} ${escapeHtml(typeLabel)}</span>
+              <span class="roll-total-sub">${escapeHtml(dmg.formula)}${dmg.isCrit ? " (CRIT 2× Dice!)" : ""}</span>
+            </div>
+            <div class="roll-dice-row">${diceHtml}${extraDiceHtml}</div>
+          `);
+        }
+
+        if (lastRollResult.vttOfflineNotice) {
+          vttOfflineHtml = `<div class="roll-vtt-hint">ℹ️ Rolled locally — open an AboveVTT tab (with D&amp;D Copilot extension enabled) to send rolls straight into the VTT Game Log.</div>`;
+        }
       }
 
       resBox.innerHTML = `
+        ${vttBannerHtml}
         <div class="roll-result-totals">${totalPills.join("")}</div>
         <div id="rollSayAloudBox" class="roll-say-box">
           🗣️ <strong>Say:</strong> “${escapeHtml(lastRollResult.sayAloudScript)}”
         </div>
+        ${vttOfflineHtml}
       `;
     } else {
       resBox.classList.add("hidden");
@@ -1272,7 +1375,7 @@
     renderRollModal();
   }
 
-  function executeSelectedRoll(forceAdvantage = false) {
+  async function executeSelectedRoll(forceAdvantage = false) {
     const rm = global.DnDCopilot?.RollMaximizer;
     const myChar = getActiveHeroForRolls();
     if (!rm || !myChar) return;
@@ -1287,11 +1390,69 @@
 
     const { effectiveSpec } = getEffectiveRollSpec(selected, myChar);
     const displayAction = formatRollDisplayTitle(effectiveSpec);
-    const activeSet = rollModalToggleState.get(selected.id) || null;
+    const analysis = rm.analyzeRollPotential(effectiveSpec, myChar, store.state.party);
+    const activeSet =
+      rollModalToggleState.get(selected.id) ||
+      new Set(analysis.modifiers.filter((m) => m.defaultOn).map((m) => m.id));
+    const activeMods = analysis.modifiers.filter((m) => activeSet.has(m.id));
+
+    const hasAdv = Boolean(forceAdvantage) || activeMods.some((m) => m.grantsAdvantage);
+    const hasDis = activeMods.some((m) => m.grantsDisadvantage);
+    const rollMode = hasAdv && !hasDis ? "adv" : hasDis && !hasAdv ? "dis" : "normal";
+    const cmdOptions = rm.buildAboveVttCmdOptions
+      ? rm.buildAboveVttCmdOptions(effectiveSpec, activeMods, rollMode)
+      : { castLevel: effectiveSpec.castLevel ?? effectiveSpec.level ?? null };
+
+    const isSaveSpell = effectiveSpec.kind === "spell_save" || effectiveSpec.kind === "item_save";
+    const wantsHit = !isSaveSpell && effectiveSpec.kind !== "spell_auto";
+    const wantsDamage = Boolean(effectiveSpec.damageFormula);
+    const vttCommands = [];
+    if (wantsHit) {
+      const preview = rm.buildAboveVttSlashCommand?.(effectiveSpec, "tohit", rollMode, cmdOptions) || "";
+      vttCommands.push({ rollSpec: effectiveSpec, part: "tohit", mode: rollMode, cmdOptions, preview });
+    }
+    if (wantsDamage) {
+      const preview = rm.buildAboveVttSlashCommand?.(effectiveSpec, "damage", "normal", cmdOptions) || "";
+      vttCommands.push({ rollSpec: effectiveSpec, part: "damage", mode: "normal", cmdOptions, preview });
+    }
+
+    const vttRes =
+      vttCommands.length > 0 && bridge.sendRollCommandsToAboveVtt
+        ? await bridge.sendRollCommandsToAboveVtt(vttCommands, myChar.id)
+        : { sent: false };
+
+    if (vttRes?.sent) {
+      const vttResult = {
+        rollSpec: effectiveSpec,
+        vttDispatched: true,
+        vttCommands,
+        vttHitTotal: null,
+        vttDmgTotal: null,
+        d20Result: null,
+        damageResult: null,
+        activeMods,
+        sentAt: Date.now(),
+        sayAloudScript: buildVttSayScript(effectiveSpec, null, null, activeMods)
+      };
+      lastRollResult = vttResult;
+      pendingVttRoll = vttResult;
+      lastLiveRollCoach = {
+        title: `${myChar.name} · ${displayAction} (Sent to AboveVTT)`,
+        sayScript: vttResult.sayAloudScript,
+        bullets: activeMods.map((m) => `${m.title}${m.badge ? ` — ${m.badge}` : ""}`)
+      };
+      renderLiveRollCoachBanner();
+      showToast(`🎲 Sent ${displayAction} to AboveVTT Game Log!`);
+      renderRollModal();
+      return;
+    }
+
+    pendingVttRoll = null;
     const res = rm.executeRoll(effectiveSpec, myChar, store.state.party, {
       activeToggleIds: activeSet,
       forceAdvantage
     });
+    res.vttOfflineNotice = vttCommands.length > 0;
     lastRollResult = res;
 
     const primaryTotal = res.d20Result ? res.d20Result.total : res.damageResult ? res.damageResult.total : null;

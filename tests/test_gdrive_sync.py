@@ -190,6 +190,47 @@ class GdriveSyncTests(unittest.TestCase):
         since_after = local_server_mod.get_abovevtt_rolls_since(ts1)
         self.assertEqual(len(since_after["rolls"]), 0)
 
+    def test_abovevtt_command_queue_claim_heartbeat_and_expiry(self):
+        with local_server_mod.ABOVEVTT_COMMANDS_LOCK:
+            local_server_mod.ABOVEVTT_COMMANDS.clear()
+            local_server_mod.ABOVEVTT_CMD_SEQ = 0
+            local_server_mod.LAST_ABOVEVTT_POLL_MS = 0
+
+        t0 = 1_000_000
+        self.assertFalse(local_server_mod.get_abovevtt_bridge_status(now_ms=t0)["aboveVttConnected"])
+
+        # Heartbeat from VTT poller marks bridge connected
+        empty_poll = local_server_mod.claim_abovevtt_commands(0, touch_heartbeat=True, now_ms=t0 + 100)
+        self.assertEqual(empty_poll["commands"], [])
+        self.assertTrue(empty_poll["aboveVttConnected"])
+
+        # Queue two commands while connected
+        enq = local_server_mod.enqueue_abovevtt_commands(
+            [
+                {"rollSpec": {"name": "Ray of Frost", "kind": "spell_attack", "attackBonus": 9}, "part": "tohit"},
+                {"rollSpec": {"name": "Ray of Frost", "kind": "spell_attack", "damageFormula": "2d8"}, "part": "damage"},
+            ],
+            now_ms=t0 + 200,
+        )
+        self.assertEqual(enq["queued"], 2)
+        self.assertTrue(enq["aboveVttConnected"])
+
+        # First claim gets both commands; second claim at same/old since gets none (single-delivery)
+        claimed1 = local_server_mod.claim_abovevtt_commands(0, touch_heartbeat=True, now_ms=t0 + 300)
+        self.assertEqual(len(claimed1["commands"]), 2)
+        claimed2 = local_server_mod.claim_abovevtt_commands(0, touch_heartbeat=True, now_ms=t0 + 400)
+        self.assertEqual(claimed2["commands"], [])
+
+        # Stale commands expire before claim
+        local_server_mod.enqueue_abovevtt_commands(
+            [{"rollSpec": {"name": "Fireball", "kind": "spell_save"}, "part": "damage"}],
+            now_ms=t0 + 500,
+        )
+        claimed_expired = local_server_mod.claim_abovevtt_commands(
+            0, touch_heartbeat=True, max_age_ms=30000, now_ms=t0 + 45000
+        )
+        self.assertEqual(claimed_expired["commands"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,11 @@ PROFILE_FILE = ROOT_DIR / ".copilot-profile.json"
 PROFILE_LOCK = threading.Lock()
 ABOVEVTT_ROLLS = []
 ABOVEVTT_ROLLS_LOCK = threading.Lock()
+ABOVEVTT_COMMANDS = []
+ABOVEVTT_COMMANDS_LOCK = threading.Lock()
+ABOVEVTT_CMD_SEQ = 0
+LAST_ABOVEVTT_POLL_MS = 0
+ABOVEVTT_HEARTBEAT_TTL_MS = 8000
 ALLOWED_CORS_ORIGIN_RE = re.compile(
     r"^(?:https?://(?:127\.0\.0\.1|localhost)(?::\d+)?|chrome-extension://[a-z0-9]+)$"
 )
@@ -82,6 +87,16 @@ class CopilotRequestHandler(SimpleHTTPRequestHandler):
             except ValueError:
                 since_ms = 0
             return self._send_json_obj(200, get_abovevtt_rolls_since(since_ms))
+
+        if path == "/api/abovevtt-commands":
+            status_only = str((qs.get("status_only") or [""])[0]).strip() in ("1", "true", "yes")
+            if status_only:
+                return self._send_json_obj(200, get_abovevtt_bridge_status())
+            try:
+                since_id = int((qs.get("since") or ["0"])[0])
+            except ValueError:
+                since_id = 0
+            return self._send_json_obj(200, claim_abovevtt_commands(since_id, touch_heartbeat=True))
 
         match = DDB_PROXY_RE.match(self.path)
         if match:
@@ -218,6 +233,11 @@ class CopilotRequestHandler(SimpleHTTPRequestHandler):
                 rolls = body.get("rolls") if isinstance(body.get("rolls"), list) else []
                 source_page = str(body.get("sourcePage") or "")
                 res = append_abovevtt_rolls(rolls, source_page=source_page)
+                return self._send_json_obj(200, res)
+
+            if path == "/api/abovevtt-commands":
+                raw_cmds = body.get("commands") if isinstance(body.get("commands"), list) else [body]
+                res = enqueue_abovevtt_commands(raw_cmds)
                 return self._send_json_obj(200, res)
 
             return self._send_json_obj(404, {"error": f"Unknown API endpoint: {path}"})
@@ -430,6 +450,76 @@ def get_abovevtt_rolls_since(since_ms: int = 0) -> dict:
         rows = [dict(r) for r in ABOVEVTT_ROLLS if int(r.get("receivedAt") or 0) > since_ms]
         last_ts = int(ABOVEVTT_ROLLS[-1].get("receivedAt") or 0) if ABOVEVTT_ROLLS else 0
         return {"rolls": rows, "lastReceivedAt": last_ts}
+
+
+def get_abovevtt_bridge_status(now_ms: int | None = None) -> dict:
+    """Returns whether an AboveVTT content script polled recently."""
+    ts = int(now_ms if now_ms is not None else time.time() * 1000)
+    with ABOVEVTT_COMMANDS_LOCK:
+        last_hb = LAST_ABOVEVTT_POLL_MS
+        connected = bool(last_hb > 0 and (ts - last_hb) < ABOVEVTT_HEARTBEAT_TTL_MS)
+        return {"aboveVttConnected": connected, "lastHeartbeatMs": last_hb}
+
+
+def enqueue_abovevtt_commands(commands: list, max_items: int = 50, now_ms: int | None = None) -> dict:
+    """Queues Dashboard roll commands to be claimed once by the live AboveVTT tab."""
+    global ABOVEVTT_CMD_SEQ
+    ts = int(now_ms if now_ms is not None else time.time() * 1000)
+    with ABOVEVTT_COMMANDS_LOCK:
+        cutoff = ts - 60000
+        ABOVEVTT_COMMANDS[:] = [c for c in ABOVEVTT_COMMANDS if int(c.get("createdAt") or 0) >= cutoff]
+        added = 0
+        for cmd in commands if isinstance(commands, list) else []:
+            if not isinstance(cmd, dict):
+                continue
+            if not cmd.get("rollSpec") and not cmd.get("preview"):
+                continue
+            ABOVEVTT_CMD_SEQ += 1
+            entry = dict(cmd)
+            entry["id"] = ABOVEVTT_CMD_SEQ
+            entry["createdAt"] = ts
+            entry["claimed"] = False
+            ABOVEVTT_COMMANDS.append(entry)
+            added += 1
+        if len(ABOVEVTT_COMMANDS) > max_items:
+            del ABOVEVTT_COMMANDS[:-max_items]
+        connected = bool(LAST_ABOVEVTT_POLL_MS > 0 and (ts - LAST_ABOVEVTT_POLL_MS) < ABOVEVTT_HEARTBEAT_TTL_MS)
+        return {
+            "ok": True,
+            "queued": added,
+            "lastId": ABOVEVTT_CMD_SEQ,
+            "aboveVttConnected": connected,
+        }
+
+
+def claim_abovevtt_commands(
+    since_id: int = 0,
+    touch_heartbeat: bool = True,
+    max_age_ms: int = 30000,
+    max_items: int = 50,
+    now_ms: int | None = None,
+) -> dict:
+    """Atomically claims unconsumed, unexpired commands newer than since_id."""
+    global LAST_ABOVEVTT_POLL_MS
+    ts = int(now_ms if now_ms is not None else time.time() * 1000)
+    with ABOVEVTT_COMMANDS_LOCK:
+        if touch_heartbeat:
+            LAST_ABOVEVTT_POLL_MS = ts
+        cutoff = ts - max_age_ms
+        ABOVEVTT_COMMANDS[:] = [c for c in ABOVEVTT_COMMANDS if int(c.get("createdAt") or 0) >= cutoff]
+        rows = []
+        for cmd in ABOVEVTT_COMMANDS:
+            if int(cmd.get("id") or 0) > since_id and not cmd.get("claimed"):
+                cmd["claimed"] = True
+                rows.append({k: v for k, v in cmd.items() if k != "claimed"})
+        if len(ABOVEVTT_COMMANDS) > max_items:
+            del ABOVEVTT_COMMANDS[:-max_items]
+        connected = bool(LAST_ABOVEVTT_POLL_MS > 0 and (ts - LAST_ABOVEVTT_POLL_MS) < ABOVEVTT_HEARTBEAT_TTL_MS)
+        return {
+            "commands": rows,
+            "lastId": ABOVEVTT_CMD_SEQ,
+            "aboveVttConnected": connected,
+        }
 
 
 def _start_drive_auto_sync_thread():

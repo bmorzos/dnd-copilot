@@ -146,8 +146,45 @@
           // Ignore transient poll errors
         }
       };
-      setInterval(pollOnce, 2000);
-      setTimeout(pollOnce, 1200);
+      setInterval(pollOnce, 1200);
+      setTimeout(pollOnce, 1000);
+    }
+
+    async sendRollCommandsToAboveVtt(commands, characterId = "") {
+      if (!Array.isArray(commands) || commands.length === 0) {
+        return { sent: false, via: "empty" };
+      }
+      if (this.isExtensionContext()) {
+        try {
+          const resp = await chrome.runtime.sendMessage({
+            type: "DISPATCH_DASHBOARD_ROLL_TO_VTT",
+            commands,
+            characterId
+          });
+          return { sent: Boolean(resp?.triggered), via: resp?.via || "extension" };
+        } catch (_) {
+          return { sent: false, via: "extension-error" };
+        }
+      }
+      if (this.isLocalServerContext()) {
+        try {
+          const resp = await fetch("/api/abovevtt-commands", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ commands, characterId })
+          });
+          if (!resp.ok) return { sent: false, via: "local-relay-error" };
+          const data = await resp.json();
+          return {
+            sent: Boolean(data?.aboveVttConnected),
+            queued: Boolean(data?.ok),
+            via: "local-relay"
+          };
+        } catch (_) {
+          return { sent: false, via: "local-relay-offline" };
+        }
+      }
+      return { sent: false, via: "none" };
     }
 
     async #handleIncomingSnapshot(snapshot, modeLabel) {

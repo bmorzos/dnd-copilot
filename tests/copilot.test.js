@@ -2552,4 +2552,30 @@ test("Upcast scaling, enhanced AboveVTT slash options, and compact modifier form
     rm.formatCompactModifierNote({ id: "wand_half_cover", title: "Wand of the War Mage +3" }),
     "Ignores half cover (Wand)"
   );
+
+  // Shared buildAboveVttCmdOptions + Dashboard->VTT relay contract
+  const builtOpts = rm.buildAboveVttCmdOptions(
+    iceL3,
+    [
+      { id: "elemental_adept_cold", minDieValue: 2, minDieDamageTypes: ["cold"] },
+      { id: "party_bless", diceBonus: "1d4" },
+      { id: "artificers_lore", flatBonus: 3 },
+      { id: "clockwork_amulet", setD20To: 10 }
+    ],
+    "adv"
+  );
+  assert.equal(builtOpts.minDieValue, 2);
+  assert.equal(builtOpts.diceBonus, "1d4");
+  assert.equal(builtOpts.flatBonus, 3);
+  assert.equal(builtOpts.setD20To, 10);
+  assert.equal(builtOpts.rollMode, "adv");
+  assert.equal(builtOpts.castLevel, 3);
+
+  const bgCode = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
+  const csCode = fs.readFileSync(path.join(ROOT, "content-script.js"), "utf8");
+  assert.ok(bgCode.includes("DISPATCH_DASHBOARD_ROLL_TO_VTT"));
+  assert.ok(bgCode.includes("POLL_LOCAL_VTT_COMMANDS"));
+  assert.ok(bgCode.includes("cmdOptions: message.cmdOptions"));
+  assert.ok(csCode.includes("EXECUTE_VTT_ROLL_BATCH"));
+  assert.ok(csCode.includes("POLL_LOCAL_VTT_COMMANDS"));
 });

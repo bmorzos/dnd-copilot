@@ -1256,6 +1256,28 @@
     return { triggered: false };
   }
 
+  async function executeVttCommandBatch(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) {
+      return { triggered: false, count: 0 };
+    }
+    let count = 0;
+    for (let i = 0; i < commands.length; i++) {
+      const cmd = commands[i];
+      if (!cmd || !cmd.rollSpec) continue;
+      const res = await triggerVttRollLocal(
+        cmd.rollSpec,
+        cmd.part || "tohit",
+        cmd.mode || "normal",
+        cmd.cmdOptions || {}
+      );
+      if (res?.triggered) count++;
+      if (i < commands.length - 1) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+    return { triggered: count > 0, count };
+  }
+
   function computeColdAdeptOutcomeLines(st) {
     if (!st?.coldAdeptMod) return { inLine: "", outLine: "" };
     const typeMatch = String(st.coldAdeptMod.title || "").match(/\((cold|fire|lightning|acid|thunder)\)/i);
@@ -2675,6 +2697,12 @@
         .catch(() => sendResponse({ ok: false, triggered: false }));
       return true;
     }
+    if (message?.type === "EXECUTE_VTT_ROLL_BATCH") {
+      executeVttCommandBatch(message.commands || [])
+        .then((res) => sendResponse({ ok: true, ...(res || { triggered: false, count: 0 }) }))
+        .catch(() => sendResponse({ ok: false, triggered: false, count: 0 }));
+      return true;
+    }
     if (message?.type === "SHOW_ANALYZED_COACH_FROM_FRAME") {
       if (message.matchedSpec) {
         renderAnalyzedRollCoachLocal(
@@ -2889,4 +2917,22 @@
     registerCurrentFrame(false);
     pushUpdatesIfChanged();
   }, 900);
+
+  // Poll local server roll commands ONLY from the top AboveVTT host frame
+  let pollingLocalVttCmds = false;
+  setInterval(async () => {
+    if (window.top !== window || pollingLocalVttCmds) return;
+    if (!document.getElementById("chat-text") && !document.getElementById("switch_gamelog")) return;
+    pollingLocalVttCmds = true;
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "POLL_LOCAL_VTT_COMMANDS" });
+      if (Array.isArray(resp?.commands) && resp.commands.length > 0) {
+        await executeVttCommandBatch(resp.commands);
+      }
+    } catch (_) {
+      // Ignore extension reload or local server offline
+    } finally {
+      pollingLocalVttCmds = false;
+    }
+  }, 1200);
 })();

@@ -5,6 +5,7 @@
 
 let latestAboveVttSnapshot = null;
 let latestSourceTabId = null;
+let lastClaimedCmdId = 0;
 const registeredTopFrames = new Set();
 const registeredFrames = new Map();
 
@@ -274,7 +275,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         type: "EXECUTE_VTT_ROLL_LOCAL",
         rollSpec: message.rollSpec || null,
         part: message.part || "tohit",
-        mode: message.mode || "normal"
+        mode: message.mode || "normal",
+        cmdOptions: message.cmdOptions || {}
       };
 
       const allFrames = Array.from(registeredFrames.values()).filter(
@@ -343,6 +345,86 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       sendResponse({ ok: true, triggered: false });
+    })();
+    return true;
+  }
+
+  if (message.type === "DISPATCH_DASHBOARD_ROLL_TO_VTT") {
+    (async () => {
+      const commands = Array.isArray(message.commands) ? message.commands : [];
+      const targetCharId = String(message.characterId || "");
+      const frames = Array.from(registeredFrames.values()).sort((a, b) => {
+        const aChat = a.hasChatInput ? 0 : 1;
+        const bChat = b.hasChatInput ? 0 : 1;
+        const aTop = a.isTop ? 0 : 1;
+        const bTop = b.isTop ? 0 : 1;
+        const aChar = targetCharId && a.characterId === targetCharId ? 0 : 1;
+        const bChar = targetCharId && b.characterId === targetCharId ? 0 : 1;
+        return aChat - bChat || aTop - bTop || aChar - bChar || b.updatedAt - a.updatedAt;
+      });
+
+      const triedTabs = new Set();
+      for (const f of frames) {
+        triedTabs.add(f.tabId);
+        try {
+          const resp = await chrome.tabs.sendMessage(
+            f.tabId,
+            { type: "EXECUTE_VTT_ROLL_BATCH", commands, characterId: targetCharId },
+            { frameId: f.frameId }
+          );
+          if (resp?.triggered) {
+            sendResponse({ ok: true, triggered: true, via: "registered-frame", count: resp.count || 0 });
+            return;
+          }
+        } catch (_) {}
+      }
+
+      const tabs = await findDndBeyondTabs();
+      if (latestSourceTabId) {
+        tabs.sort((a, b) => (a.id === latestSourceTabId ? -1 : b.id === latestSourceTabId ? 1 : 0));
+      }
+      for (const tab of tabs) {
+        if (triedTabs.has(tab.id)) continue;
+        try {
+          const resp = await chrome.tabs.sendMessage(tab.id, {
+            type: "EXECUTE_VTT_ROLL_BATCH",
+            commands,
+            characterId: targetCharId
+          });
+          if (resp?.triggered) {
+            sendResponse({ ok: true, triggered: true, via: "tab-fallback", count: resp.count || 0 });
+            return;
+          }
+        } catch (_) {}
+      }
+
+      sendResponse({ ok: true, triggered: false });
+    })();
+    return true;
+  }
+
+  if (message.type === "POLL_LOCAL_VTT_COMMANDS") {
+    (async () => {
+      try {
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
+        const resp = await fetch(
+          `http://127.0.0.1:8765/api/abovevtt-commands?since=${lastClaimedCmdId}&_t=${Date.now()}`,
+          { cache: "no-store", ...(ctrl ? { signal: ctrl.signal } : {}) }
+        );
+        if (timer) clearTimeout(timer);
+        if (!resp.ok) {
+          sendResponse({ ok: false, commands: [] });
+          return;
+        }
+        const data = await resp.json();
+        if (typeof data?.lastId === "number" && data.lastId > lastClaimedCmdId) {
+          lastClaimedCmdId = data.lastId;
+        }
+        sendResponse({ ok: true, commands: Array.isArray(data?.commands) ? data.commands : [] });
+      } catch (_) {
+        sendResponse({ ok: false, commands: [] });
+      }
     })();
     return true;
   }
