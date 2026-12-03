@@ -2252,6 +2252,19 @@
     el("extDetectedText").textContent = isExt ? "Extension Active" : "Browser Mode";
     const activeGroup = store.getActivePartyGroupName();
     el("partyGroupNameInput").value = activeGroup === "__demo__" ? "B.U.G.S." : activeGroup;
+    const urlsEl = el("characterUrlsInput");
+    if (urlsEl) {
+      const savedUrls = (store.state.party || [])
+        .filter((pc) => pc && !String(pc.id || "").startsWith("demo-"))
+        .map((pc) => resolveCharacterSheetUrl(pc) || (/^\d+$/.test(String(pc.id || "")) ? String(pc.id) : ""))
+        .filter(Boolean);
+      if (savedUrls.length > 0) {
+        urlsEl.value = savedUrls.join("\n");
+        urlsEl.rows = Math.min(7, Math.max(3, savedUrls.length));
+      } else {
+        urlsEl.rows = 3;
+      }
+    }
     const bmlCode = bridge.buildBookmarkletCode(window.location.href.split("#")[0]);
     const dragLink = el("bookmarkletDragLink");
     if (!isExt) {
@@ -3266,10 +3279,11 @@
       }
       btn.disabled = false;
       btn.textContent = "Sync Character Sheets";
-      if (ok > 0) {
-        el("characterUrlsInput").value = "";
+      if (ok === lines.length) {
         el("bridgeModal").classList.add("hidden");
-        showToast(`Synced ${ok} character sheet(s)!`);
+        showToast(`Synced ${ok}/${lines.length} character sheet(s)!`);
+      } else if (ok > 0) {
+        showToast(`Synced ${ok}/${lines.length} sheet(s). ${errText || "Some private sheets need Bookmarklet/Extension."}`, true);
       } else {
         showToast(errText || "Could not sync character.", true);
       }

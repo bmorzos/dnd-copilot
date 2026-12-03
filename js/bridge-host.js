@@ -577,10 +577,10 @@
         function cid(s){var m=String(s||'').match(/characters\\/(\\d{4,12})/i)||String(s||'').match(/(?:^|\\/)(\\d{6,12})(?:$|[/?#])/);return m?m[1]:null;}
         function snap(){
           var pcs=[];var seen={};
-          document.querySelectorAll('.player-card[data-player-id],a[href*="/characters/"]').forEach(function(el){
-            var ref=el.getAttribute('data-player-id')||el.getAttribute('href')||'';
+          document.querySelectorAll('.player-card[data-player-id],a[href*="/characters/"],#combat_area tr[data-target*="/characters/"]').forEach(function(el){
+            var ref=el.getAttribute('data-player-id')||el.getAttribute('href')||el.getAttribute('data-target')||'';
             var id=cid(ref);if(!id||seen[id])return;seen[id]=1;
-            var nm=(el.querySelector&&el.querySelector('.player-name')?.textContent||el.textContent||'').trim().slice(0,40);
+            var nm=(el.getAttribute('data-name')||(el.querySelector&&el.querySelector('.player-name')?.textContent)||el.textContent||'').trim().slice(0,40);
             pcs.push({id:id,name:nm||('Hero '+id)});
           });
           var rows=document.querySelectorAll('#combat_area tr.CTToken,#combat_area tr[data-target]');
