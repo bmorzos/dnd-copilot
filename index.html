@@ -21,7 +21,8 @@
 
     <div class="topbar-group topbar-center">
       <button id="btnLiveSession" class="btn btn-live-primary" type="button" title="Start listening + crash-safe audio backup in one click">
-        <span id="liveSessionLabel">🎙️ Live + Record</span>
+        <span class="live-dot"></span>
+        <span id="liveSessionLabel">Live + Record</span>
       </button>
 
       <div class="vu-wrap" title="Live audio level">
@@ -29,18 +30,18 @@
       </div>
 
       <button id="btnOpenRollModal" class="btn btn-action" type="button" title="Roll with all D&amp;D Beyond sheet bonuses, feats, items &amp; party auras">
-        🎲 Roll
+        Roll
       </button>
     </div>
 
     <div class="topbar-group">
       <button id="btnNewSessionTop" class="btn btn-new-session" type="button" title="Archive current transcript and start a fresh session (keeps your B.U.G.S. party sheets &amp; API keys)">
-        ✨ New Session
+        New Session
       </button>
 
       <div class="tools-menu-wrap">
         <button id="btnToolsMenu" class="btn btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" title="Audio engines, replay tools, saved recordings &amp; settings">
-          ⋯ Tools
+          Tools ⋯
         </button>
 
         <div id="toolsPopover" class="tools-popover hidden" role="menu">
@@ -119,7 +120,7 @@
         <h2>What's Going On</h2>
         <div class="header-actions">
           <span id="sceneModeBadge" class="scene-tag">Exploration</span>
-          <button id="btnAnalyzeNow" class="btn btn-action">↻ Update</button>
+          <button id="btnAnalyzeNow" class="btn btn-quiet">↻ Update</button>
         </div>
       </div>
 
@@ -133,7 +134,7 @@
         <div id="situationNextMoves" class="next-moves-box hidden"></div>
         <div id="situationNpcs" class="npc-chips-box hidden"></div>
         <details id="sessionTimelineDrawer" class="timeline-drawer hidden">
-          <summary>📜 Session Story So Far (<span id="beatCount">0</span>)</summary>
+          <summary>Session Story (<span id="beatCount">0</span>)</summary>
           <div id="sessionTimelineList" class="timeline-list"></div>
         </details>
       </div>
@@ -170,9 +171,9 @@
     <!-- COLUMN 2: ONE FOCUS AT A TIME (YOUR MOVE | COMBAT | PUZZLE) -->
     <section class="panel col-focus">
       <div class="focus-tabs" role="tablist">
-        <button class="focus-tab active" data-tab="advisor" type="button">💡 Your Move</button>
-        <button class="focus-tab" data-tab="combat" type="button">⚔️ Combat <span id="combatLiveDot" class="combat-live-dot hidden" title="Combat active"></span></button>
-        <button class="focus-tab" data-tab="puzzle" type="button">🧩 Puzzle</button>
+        <button class="focus-tab active" data-tab="advisor" type="button">Your Move</button>
+        <button class="focus-tab" data-tab="combat" type="button">Combat <span id="combatLiveDot" class="combat-live-dot hidden" title="Combat active"></span></button>
+        <button class="focus-tab" data-tab="puzzle" type="button">Puzzle</button>
       </div>
 
       <!-- TAB 1: CONTINUOUS LIVE IDEAS, SPELLS & THINGS TO TRY -->
@@ -181,9 +182,9 @@
           <span id="playingAsLabel" class="muted-label">Select ★ Me on your sheet →</span>
           <div class="simple-row">
             <button id="btnOpenPastSessions" type="button" class="btn btn-quiet" title="Import or manage past sessions for Live Ideas">
-              📚 Past (<span id="pastSessionCount">0</span>)
+              Past (<span id="pastSessionCount">0</span>)
             </button>
-            <button id="btnRunAdvisor" type="button" class="btn btn-primary">↻ Refresh</button>
+            <button id="btnRunAdvisor" type="button" class="btn btn-quiet">↻ Refresh</button>
           </div>
         </div>
 
@@ -192,7 +193,7 @@
         <div id="concentrationAlert" class="alert-box hidden"></div>
         <div id="pastSessionTieInBox" class="past-tiein-box hidden"></div>
         <p id="advisorOverview" class="lead-text">
-          Ready — hit 🎙️ Live + Record above and your top 2–3 moves will appear here as the table plays.
+          Ready — hit Live + Record above and your top moves will appear here as the table plays.
         </p>
         <div id="advisorCustomAnswer" class="answer-box hidden"></div>
 
@@ -267,12 +268,12 @@
         <div id="enemyList" class="stack-list"></div>
 
         <details class="combat-log-drawer">
-          <summary>⚔️ Combat Action Feed</summary>
+          <summary>Combat Action Feed</summary>
           <div id="combatEventsList" class="rolls-list"></div>
         </details>
 
         <details class="combat-log-drawer">
-          <summary>🎲 Recent Rolls (AboveVTT)</summary>
+          <summary>Recent Rolls (AboveVTT)</summary>
           <div id="gameLogList" class="rolls-list"></div>
         </details>
       </div>
@@ -290,7 +291,7 @@
         </div>
         <div class="header-actions">
           <button id="btnRefreshParty" class="btn btn-quiet" title="Sync sheets from D&amp;D Beyond">↻</button>
-          <button id="btnOpenSheetsModal" class="btn btn-action">+ Hero</button>
+          <button id="btnOpenSheetsModal" class="btn btn-quiet">+ Hero</button>
         </div>
       </div>
 

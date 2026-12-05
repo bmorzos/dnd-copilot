@@ -43,11 +43,11 @@
     const isLis = Boolean(audioListener?.isListening);
     btn.classList.toggle("live-active", isRec || isLis);
     if (isRec) {
-      lbl.textContent = `⏹ Live · ${lastRecStatus.elapsedLabel || "REC"}`;
+      lbl.textContent = `Stop · ${lastRecStatus.elapsedLabel || "REC"}`;
     } else if (isLis) {
-      lbl.textContent = "⏹ Listening";
+      lbl.textContent = "Stop Listening";
     } else {
-      lbl.textContent = "🎙️ Live + Record";
+      lbl.textContent = "Live + Record";
     }
   }
 
@@ -482,7 +482,7 @@
     const locEl = el("situationLocation");
     if (locEl) {
       if (sit.location) {
-        locEl.textContent = `📍 ${sit.location}`;
+        locEl.textContent = sit.location;
         locEl.classList.remove("hidden");
       } else {
         locEl.classList.add("hidden");
@@ -682,7 +682,7 @@
     const tieInBox = el("pastSessionTieInBox");
     if (tieInBox) {
       if (state.advisor?.pastSessionConnection) {
-        tieInBox.textContent = `🕰️ From Past Sessions: ${state.advisor.pastSessionConnection}`;
+        tieInBox.textContent = `Past Sessions: ${state.advisor.pastSessionConnection}`;
         tieInBox.classList.remove("hidden");
       } else {
         tieInBox.classList.add("hidden");
@@ -717,13 +717,13 @@
         const rollBtnHtml = matchedSpec
           ? `<button type="button" class="btn btn-action idea-roll-btn" data-open-roll-id="${escapeHtml(
               matchedSpec.id
-            )}" title="Prep & roll ${escapeHtml(matchedSpec.name)}">🎲 Roll</button>`
+            )}" title="Prep & roll ${escapeHtml(matchedSpec.name)}">Roll</button>`
           : "";
         const slotText = reconcileSlotInfoWithSheet(r.slotInfo, myChar);
         const slotDisplay = slotText && !/^none$/i.test(slotText.trim()) ? escapeHtml(slotText) : "";
         const cleanSay = String(r.sayThis || "").replace(/^["“]|["”]$/g, "").trim();
         const sayQuoteHtml = cleanSay
-          ? `<div class="idea-say-quote"><span>💬 “${escapeHtml(cleanSay)}”</span><button type="button" class="btn btn-quiet idea-copy-btn" data-copy-say="${escapeHtml(
+          ? `<div class="idea-say-quote"><span>“${escapeHtml(cleanSay)}”</span><button type="button" class="btn btn-quiet idea-copy-btn" data-copy-say="${escapeHtml(
               cleanSay
             )}" title="Copy line">Copy</button></div>`
           : "";
@@ -1114,7 +1114,12 @@
           0,
           Math.min(100, Math.round((pc.hp.current / Math.max(1, pc.hp.max)) * 100))
         );
-        const barColor = pct <= 30 ? "#ef4444" : pct <= 60 ? "#f59e0b" : "#3ecf8e";
+        const barColor =
+          pct <= 30
+            ? "linear-gradient(90deg, #be123c, #e11d48)"
+            : pct <= 60
+            ? "linear-gradient(90deg, #b45309, #d97706)"
+            : "linear-gradient(90deg, #15803d, #22c55e)";
 
         if (!isExpanded) {
           const isDown = pc.hp.current <= 0;
@@ -1205,13 +1210,13 @@
             )}</a>`
           : escapeHtml(pc.name);
         const sheetBtnHtml = sheetUrl
-          ? `<a class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" href="${escapeHtml(
+          ? `<a class="btn btn-quiet hero-util-btn" href="${escapeHtml(
               sheetUrl
             )}" target="_blank" rel="noopener noreferrer" title="Open D&amp;D Beyond Character Sheet">Sheet ↗</a>`
           : !String(pc.id || "").startsWith("demo-")
-          ? `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-link-pc="${escapeHtml(
+          ? `<button type="button" class="btn btn-quiet hero-util-btn" data-link-pc="${escapeHtml(
               pc.id
-            )}" title="Link D&amp;D Beyond sheet URL so stats auto-update">🔗 Link</button>`
+            )}" title="Link D&amp;D Beyond sheet URL so stats auto-update">Link</button>`
           : "";
         const inspBtnHtml = `<button type="button" class="btn btn-quiet btn-insp ${
           pc.inspiration ? "active" : ""
@@ -1220,7 +1225,7 @@
             ? "Heroic Inspiration Active (click to spend)"
             : "Click to grant Heroic Inspiration"
         }">✨ Insp</button>`;
-        const syncNote = pc.lastSyncedAt ? ` · Synced ${formatTime(pc.lastSyncedAt)}` : "";
+        const syncTooltip = pc.lastSyncedAt ? `Synced ${formatTime(pc.lastSyncedAt)}` : "";
         const autoTagHtml = pc.lastAutoUpdateNote
           ? ` <span class="auto-note-tag">🎙️ ${escapeHtml(pc.lastAutoUpdateNote)}</span>`
           : "";
@@ -1249,38 +1254,44 @@
 
         return `
           <div class="hero-card ${isMe ? "is-me" : "is-teammate-expanded"}">
-            <div class="hero-top">
-              <div>
-                <div class="hero-name">${nameHtml}</div>
-                <div class="hero-class">${escapeHtml(pc.classSummary)} · AC ${pc.ac}${escapeHtml(
-          syncNote
-        )}${autoTagHtml}</div>
-              </div>
-              <div class="simple-row">
-                ${inspBtnHtml}
+            <div class="hero-head-row">
+              <div class="hero-name">${nameHtml}</div>
+              <div class="hero-util-row">
                 ${sheetBtnHtml}
                 ${
-                  isMe
-                    ? `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-open-roll-for="${escapeHtml(
-                        pc.id
-                      )}" title="Open Roll &amp; Full Potential Coach">🎲 Roll</button>`
-                    : `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-toggle-expand-hero="${escapeHtml(
+                  !isMe
+                    ? `<button type="button" class="btn btn-quiet hero-util-btn" data-toggle-expand-hero="${escapeHtml(
                         pc.id
                       )}" title="Collapse to slim bar">▴</button>`
+                    : ""
                 }
-                <button class="btn ${isMe ? "btn-action" : "btn-quiet"}" style="padding:4px 8px;font-size:12.5px;" data-set-me="${escapeHtml(
-          pc.id
-        )}">
-                  ${isMe ? "★ Me" : "☆ Me"}
-                </button>
-                <button class="btn btn-quiet" style="padding:4px 7px;font-size:12.5px;" data-remove-pc="${escapeHtml(
+                <button class="btn btn-quiet hero-util-btn" data-remove-pc="${escapeHtml(
                   pc.id
                 )}" title="Remove">✕</button>
               </div>
             </div>
+            <div class="hero-class" title="${escapeHtml(syncTooltip)}">${escapeHtml(
+          pc.classSummary
+        )} · AC ${pc.ac}${autoTagHtml}</div>
+
+            <div class="hero-action-row">
+              ${inspBtnHtml}
+              ${
+                isMe
+                  ? `<button type="button" class="btn btn-quiet" data-open-roll-for="${escapeHtml(
+                      pc.id
+                    )}" title="Open Roll &amp; Full Potential Coach">Roll</button>`
+                  : ""
+              }
+              <button class="btn ${isMe ? "btn-action" : "btn-quiet"}" data-set-me="${escapeHtml(
+          pc.id
+        )}">
+                ${isMe ? "★ Me" : "☆ Me"}
+              </button>
+            </div>
 
             <div class="hp-row">
-              <button class="btn btn-quiet" style="padding:3px 9px;" data-hp-char="${escapeHtml(
+              <button class="btn btn-quiet hp-step-btn" data-hp-char="${escapeHtml(
                 pc.id
               )}" data-hp-delta="-1">−</button>
               <div class="hp-bar">
@@ -1289,7 +1300,7 @@
                   ${pc.hp.current} / ${pc.hp.max} HP${pc.hp.temp > 0 ? ` (+${pc.hp.temp})` : ""}
                 </div>
               </div>
-              <button class="btn btn-quiet" style="padding:3px 9px;" data-hp-char="${escapeHtml(
+              <button class="btn btn-quiet hp-step-btn" data-hp-char="${escapeHtml(
                 pc.id
               )}" data-hp-delta="1">+</button>
             </div>
