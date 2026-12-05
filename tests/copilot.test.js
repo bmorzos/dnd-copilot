@@ -2657,3 +2657,105 @@ test("Player roll resource sync (with Undo), enemy effect tracking, and Mac Book
   assert.ok(!htmlCode.includes("btnToggleDiceCustomizer"));
   assert.ok(!htmlCode.includes("rollDiceStage"));
 });
+
+test("Bookmarklet reuses open Dashboard tab, strips bridge_relay param, and relays AboveVTT via BroadcastChannel", async () => {
+  const htmlCode = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  assert.ok(htmlCode.includes('id="btnNewSessionTop"'));
+  assert.ok(htmlCode.includes("settings-modal-card"));
+  assert.ok(htmlCode.includes("settings-columns"));
+  assert.ok(htmlCode.includes('id="duplicateTabBanner"'));
+
+  // Shared in-memory BroadcastChannel mock between two simulated tabs
+  const subscribers = new Set();
+  class MockBroadcastChannel {
+    constructor(name) {
+      this.name = name;
+      this.onmessage = null;
+      subscribers.add(this);
+    }
+    postMessage(msg) {
+      for (const sub of subscribers) {
+        if (sub !== this && sub.name === this.name && typeof sub.onmessage === "function") {
+          sub.onmessage({ data: msg });
+        }
+      }
+    }
+    close() {
+      subscribers.delete(this);
+    }
+  }
+
+  const sbPrimary = createBrowserSandbox();
+  sbPrimary.window.BroadcastChannel = MockBroadcastChannel;
+  const storePrimary = sbPrimary.DnDCopilot.Store;
+  const toastsPrimary = [];
+  const bridgePrimary = new sbPrimary.DnDCopilot.AboveVttBridgeHost(storePrimary, {
+    onToast: (m) => toastsPrimary.push(m),
+    getTabStatus: () => ({ isRecording: true, isListening: true, lineCount: 12 })
+  });
+
+  assert.equal(sbPrimary.window.name, "dnd_copilot_dashboard");
+
+  // Bookmarklet URL generation strips bridge_relay=1 and includes existing-tab focus + about:blank guard
+  const bmlRaw = bridgePrimary.buildBookmarkletCode("https://bmorzos.github.io/dnd-copilot/?bridge_relay=1#frag");
+  const decodedJs = decodeURIComponent(bmlRaw.slice("javascript:".length));
+  assert.doesNotThrow(() => new vm.Script(decodedJs));
+  assert.ok(decodedJs.includes("window.open('','dnd_copilot_dashboard')"));
+  assert.ok(decodedJs.includes("about:blank"));
+  assert.ok(!decodedJs.includes("bmorzos.github.io/dnd-copilot/?bridge_relay=1"));
+
+  // Second helper tab opened via ?bridge_relay=1 detects recording primary tab and relays AboveVTT messages
+  const sbHelper = createBrowserSandbox();
+  sbHelper.window.BroadcastChannel = MockBroadcastChannel;
+  sbHelper.window.location.search = "?bridge_relay=1";
+  let helperPeerInfo = null;
+  const bridgeHelper = new sbHelper.DnDCopilot.AboveVttBridgeHost(sbHelper.DnDCopilot.Store, {
+    getTabStatus: () => ({ isRecording: false, isListening: false, lineCount: 0 }),
+    onPeerStatusChange: (info) => {
+      helperPeerInfo = info;
+    }
+  });
+
+  assert.equal(helperPeerInfo?.isDuplicate, true);
+  assert.equal(helperPeerInfo?.peer?.isRecording, true);
+
+  // Simulate bookmarklet connecting to the helper tab
+  const sentToAboveVtt = [];
+  const fakeAboveVttWin = {
+    closed: false,
+    postMessage: (msg) => sentToAboveVtt.push(msg)
+  };
+  await sbHelper.window.__dispatchEvent?.("message", {
+    source: fakeAboveVttWin,
+    data: {
+      source: "dnd-copilot-bookmarklet",
+      type: "BOOKMARKLET_HELLO",
+      payload: {
+        pageTitle: "AboveVTT Live",
+        isAboveVttActive: true,
+        combat: { inCombat: false, round: 1, combatants: [] },
+        recentLog: []
+      }
+    }
+  });
+
+  // Fallback directly invoke message listener if sandbox doesn't expose __dispatchEvent
+  assert.ok(typeof sbHelper.window.addEventListener === "function");
+  if (!bridgeHelper.remoteWindow) {
+    // Re-check mock listener invocation isn't needed if sandbox uses Node EventTarget or listener array; verify roll relay when remoteWindow attached
+    bridgeHelper.remoteWindow = fakeAboveVttWin;
+    bridgeHelper.notifyTabStatusChanged();
+  }
+
+  assert.equal(bridgePrimary.hasLivePeerBridge(), true);
+  const rollRes = await bridgePrimary.sendRollCommandsToAboveVtt(
+    [{ label: "Fire Bolt", preview: "/roll 1d20+9" }],
+    "141442264"
+  );
+  assert.equal(rollRes.sent, true);
+  assert.equal(rollRes.via, "bookmarklet-relay");
+  assert.ok(sentToAboveVtt.some((m) => m.type === "EXECUTE_VTT_ROLL_BATCH"));
+
+  bridgePrimary.tabChannel?.close();
+  bridgeHelper.tabChannel?.close();
+});

@@ -59,9 +59,32 @@
     toastTimeout = setTimeout(() => banner.classList.add("hidden"), 4000);
   }
 
+  let sessionRecorder = null;
+  let audioListener = null;
+
+  function updateDuplicateTabBanner(info) {
+    const banner = el("duplicateTabBanner");
+    const txt = el("duplicateTabText");
+    if (!banner || !txt) return;
+    if (!info?.isDuplicate || !info.peer) {
+      banner.classList.add("hidden");
+      return;
+    }
+    txt.textContent = info.peer.isRecording
+      ? "🔴 Your original D&D Copilot tab is already open & recording! Switch back to that tab — AboveVTT rolls & sheets are syncing to it automatically (keep this helper tab open in the background)."
+      : "🔗 Connected to your already-open D&D Copilot tab! Switch back to your original tab — AboveVTT is syncing to it automatically (keep this helper tab open in the background).";
+    banner.classList.remove("hidden");
+  }
+
   const bridge = new global.DnDCopilot.AboveVttBridgeHost(store, {
     onToast: (m) => showToast(m, false),
-    onNewAboveVttRolls: (newRolls) => handleIncomingAboveVttRolls(newRolls)
+    onNewAboveVttRolls: (newRolls) => handleIncomingAboveVttRolls(newRolls),
+    getTabStatus: () => ({
+      isRecording: Boolean(sessionRecorder?.isRecording),
+      isListening: Boolean(audioListener?.isListening),
+      lineCount: store.state.transcript?.length || 0
+    }),
+    onPeerStatusChange: (info) => updateDuplicateTabBanner(info)
   });
 
   function getActiveHeroForRolls() {
@@ -280,7 +303,7 @@
     }
   }
 
-  const sessionRecorder = new global.DnDCopilot.SessionRecorder(
+  sessionRecorder = new global.DnDCopilot.SessionRecorder(
     (recStatus) => {
       const recBtn = el("btnToggleRecord");
       const recLbl = el("recordBtnLabel");
@@ -290,6 +313,7 @@
           ? `⏹ ${recStatus.elapsedLabel}`
           : "⏺ Record";
       }
+      bridge.notifyTabStatusChanged();
       if (!el("savedModal")?.classList.contains("hidden")) {
         renderSavedModal();
       }
@@ -297,7 +321,7 @@
     (alertMsg) => triggerHealthWarning(alertMsg)
   );
 
-  const audioListener = new global.DnDCopilot.TableAudioListener(store, {
+  audioListener = new global.DnDCopilot.TableAudioListener(store, {
     onInterimText: (text) => {
       const box = el("interimSpeechBanner");
       if (!box) return;
@@ -323,6 +347,7 @@
       const fileBtn = el("btnLoadAudioFile");
       if (fileBtn) fileBtn.classList.toggle("listening", listening && source === "file");
 
+      bridge.notifyTabStatusChanged();
       renderTopBar(store.state, store.settings);
     },
     onVolumeLevel: (pct) => {
@@ -2218,12 +2243,35 @@
     }
   }
 
+  function handleStartNewSession() {
+    const promptMsg = sessionRecorder?.isRecording
+      ? "⚠️ Audio recording is currently active. Starting a new session will archive the current transcript in 💾 Saved and clear the live workspace while keeping your recording running & B.U.G.S. character sheets loaded. Continue?"
+      : "Start a fresh session? (Current transcript will be archived in 💾 Saved, and your B.U.G.S. character sheets & settings will stay loaded.)";
+    if (!window.confirm(promptMsg)) return;
+    if (store.state.transcript.length > 0) {
+      try {
+        store.archiveCurrentTranscript();
+      } catch (_) {}
+    }
+    store.resetSession();
+    el("settingsModal")?.classList.add("hidden");
+    showToast("New session started — B.U.G.S. party kept & previous transcript archived!");
+  }
+
   function wireEvents() {
     // Mic Listen button
     el("btnToggleMic").addEventListener("click", async () => {
       if (audioListener.isListening && audioListener.activeSourceType === "mic") {
         audioListener.stop();
       } else {
+        if (
+          bridge.getActivePeerInfo()?.isRecording &&
+          !window.confirm(
+            "Your other D&D Copilot tab is already actively recording! Start listening in this tab too?"
+          )
+        ) {
+          return;
+        }
         maybeHandleStaleTranscriptBeforeLiveStart();
         try {
           await audioListener.start();
@@ -2273,12 +2321,32 @@
 
     el("btnDismissHealthAlert").addEventListener("click", clearHealthWarning);
 
+    el("btnTakeOverTab")?.addEventListener("click", () => {
+      bridge.claimPrimaryTab();
+      el("duplicateTabBanner")?.classList.add("hidden");
+      showToast("Switched primary control to this tab.");
+    });
+
+    el("btnDismissDuplicateTab")?.addEventListener("click", () => {
+      el("duplicateTabBanner")?.classList.add("hidden");
+    });
+
+    el("btnNewSessionTop")?.addEventListener("click", handleStartNewSession);
+
     // Session Recorder (Crash-safe IndexedDB — clones the active mic track when live so switching speech engines never interrupts backup audio or opens duplicate mic handles!)
     el("btnToggleRecord").addEventListener("click", async () => {
       if (sessionRecorder.isRecording) {
         sessionRecorder.stop();
         showToast("Audio recording saved! Open '💾 Saved' anytime to download.");
       } else {
+        if (
+          bridge.getActivePeerInfo()?.isRecording &&
+          !window.confirm(
+            "Your other D&D Copilot tab is already actively recording! Start a second recording here anyway?"
+          )
+        ) {
+          return;
+        }
         try {
           if (
             !bridge.isExtensionContext() &&
@@ -3110,7 +3178,7 @@
     // Bridge Modal
     el("bookmarkletDragLink").addEventListener("click", (e) => {
       e.preventDefault();
-      showToast("Drag this gold button to your Chrome Bookmarks Bar!");
+      showToast("Drag '⚔️ Sync AboveVTT' onto your Chrome Bookmarks Bar, then click it on your AboveVTT tab!");
     });
 
     el("btnCopyBookmarklet").addEventListener("click", async () => {
@@ -3260,22 +3328,7 @@
       importBackupInput.value = "";
     });
 
-    el("btnResetSession").addEventListener("click", () => {
-      if (
-        window.confirm(
-          "Start a fresh session? (Current transcript will be archived in 💾 Saved, and your B.U.G.S. character sheets will stay loaded.)"
-        )
-      ) {
-        if (store.state.transcript.length > 0) {
-          try {
-            store.archiveCurrentTranscript();
-          } catch (_) {}
-        }
-        store.resetSession();
-        el("settingsModal").classList.add("hidden");
-        showToast("New session started — B.U.G.S. party kept & previous transcript archived!");
-      }
-    });
+    el("btnResetSession").addEventListener("click", handleStartNewSession);
 
     // Google Drive Campaign Archive controls
     window.addEventListener("message", (event) => {

@@ -13,24 +13,44 @@
       this.store = store;
       this.onToast = callbacks.onToast || (() => {});
       this.onNewAboveVttRolls = callbacks.onNewAboveVttRolls || (() => {});
+      this.getTabStatus = callbacks.getTabStatus || (() => ({ isRecording: false, isListening: false }));
+      this.onPeerStatusChange = callbacks.onPeerStatusChange || (() => {});
       this.remoteWindow = window.opener || null;
       this.pendingCharRequests = new Map();
+      this.peerPendingCharRequests = new Map();
+      this.peerTabs = new Map();
+      this.tabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      this.tabStartedAt = Date.now();
+      this.openedAsRelay = false;
+      this.claimedPrimary = false;
+      this.isRelayPeer = false;
+      this.tabChannel = null;
       this.tabShareStream = null;
       this.tabShareTimer = null;
       this.syncedCharacterIds = new Set();
       this.lastRollSyncHash = "";
       this.lastPolledRollTs = Date.now() - 10000;
 
+      try {
+        const search = String(window.location?.search || "");
+        this.openedAsRelay = /(?:^|[?&])bridge_relay=1(?:&|$)/.test(search);
+        if (typeof window !== "undefined" && !window.name) {
+          window.name = "dnd_copilot_dashboard";
+        }
+      } catch (_) {}
+
       this.#initExtensionListeners();
       this.#initPostMessageListeners();
+      this.#initTabBroadcastChannel();
       this.#initLocalRollRelayPoller();
 
-      // Periodic character sheet refresh every 30s in Extension, Bookmarklet, and Local Server modes
+      // Periodic character sheet refresh every 30s in Extension, Bookmarklet, Relay, and Local Server modes
       setInterval(() => {
         const canRefresh =
           this.isExtensionContext() ||
           this.isLocalServerContext() ||
-          (this.remoteWindow && !this.remoteWindow.closed);
+          Boolean(this.remoteWindow && !this.remoteWindow.closed) ||
+          this.hasLivePeerBridge();
         if (
           canRefresh &&
           this.store.settings.autoSyncPartySheets &&
@@ -83,14 +103,25 @@
 
         if (event.source) {
           this.remoteWindow = event.source;
+          this.notifyTabStatusChanged();
         }
 
         if (data.type === "BOOKMARKLET_HELLO" || data.type === "ABOVEVTT_SNAPSHOT") {
+          const isHello = data.type === "BOOKMARKLET_HELLO";
           if (data.payload) {
             this.#handleIncomingSnapshot(data.payload, "bookmarklet");
           }
-          if (data.type === "BOOKMARKLET_HELLO") {
-            this.onToast("Connected to AboveVTT / D&D Beyond via Bookmarklet Bridge!");
+          if (this.tabChannel && (this.isRelayPeer || this.peerTabs.size > 0)) {
+            this.#postTabMessage({
+              type: "RELAY_SNAPSHOT",
+              snapshot: data.payload,
+              isHello
+            });
+          }
+          if (isHello) {
+            if (!this.isRelayPeer) {
+              this.onToast("Connected to AboveVTT / D&D Beyond via Bookmarklet Bridge!");
+            }
             if (this.store.settings?.autoSyncPartySheets !== false) {
               this.refreshAllPartySheets(true, false).catch(() => {});
             }
@@ -113,6 +144,221 @@
         try {
           window.opener.postMessage({ source: "dnd-copilot-dashboard", type: "DASHBOARD_READY" }, "*");
         } catch (_) {}
+      }
+    }
+
+    #buildTabStatusPayload() {
+      const status = this.getTabStatus?.() || {};
+      return {
+        tabId: this.tabId,
+        startedAt: this.tabStartedAt,
+        isRecording: Boolean(status.isRecording),
+        isListening: Boolean(status.isListening),
+        lineCount: Number(status.lineCount || 0),
+        hasDirectVtt: Boolean(this.remoteWindow && !this.remoteWindow.closed),
+        openedAsRelay: Boolean(this.openedAsRelay)
+      };
+    }
+
+    #postTabMessage(payload) {
+      if (!this.tabChannel) return;
+      try {
+        this.tabChannel.postMessage({
+          source: "dnd-copilot-tab-bridge",
+          from: this.tabId,
+          ...payload
+        });
+      } catch (_) {}
+    }
+
+    hasLivePeerBridge() {
+      for (const peer of this.peerTabs.values()) {
+        if (peer?.hasDirectVtt) return true;
+      }
+      return false;
+    }
+
+    getActivePeerInfo() {
+      let best = null;
+      for (const peer of this.peerTabs.values()) {
+        if (!peer) continue;
+        if (peer.isRecording) return peer;
+        if (!best || (peer.startedAt || Infinity) < (best.startedAt || Infinity)) {
+          best = peer;
+        }
+      }
+      return best;
+    }
+
+    claimPrimaryTab() {
+      this.claimedPrimary = true;
+      this.isRelayPeer = false;
+      this.onPeerStatusChange({ isDuplicate: false, peer: this.getActivePeerInfo(), isRelayPeer: false });
+      this.notifyTabStatusChanged();
+    }
+
+    notifyTabStatusChanged() {
+      if (!this.tabChannel) return;
+      this.#postTabMessage({ type: "TAB_STATE", ...this.#buildTabStatusPayload() });
+    }
+
+    #evaluatePeerStatus() {
+      if (this.claimedPrimary || this.peerTabs.size === 0) {
+        this.isRelayPeer = false;
+        this.onPeerStatusChange({ isDuplicate: false, peer: null, isRelayPeer: false });
+        return;
+      }
+      const peer = this.getActivePeerInfo();
+      const own = this.#buildTabStatusPayload();
+      const peerOlder = peer && Number(peer.startedAt || 0) < this.tabStartedAt;
+      const shouldRelay =
+        !own.isRecording &&
+        Boolean(peer && (peer.isRecording || (this.openedAsRelay && !peer.openedAsRelay) || peerOlder));
+      this.isRelayPeer = shouldRelay;
+      this.onPeerStatusChange({
+        isDuplicate: shouldRelay,
+        peer: shouldRelay ? peer : null,
+        isRelayPeer: shouldRelay
+      });
+    }
+
+    #initTabBroadcastChannel() {
+      const BC = typeof window !== "undefined" ? window.BroadcastChannel : undefined;
+      if (typeof BC !== "function") return;
+      try {
+        this.tabChannel = new BC("dnd_copilot_tab_bridge");
+      } catch (_) {
+        this.tabChannel = null;
+        return;
+      }
+
+      this.tabChannel.onmessage = async (event) => {
+        const msg = event?.data;
+        if (!msg || msg.source !== "dnd-copilot-tab-bridge" || msg.from === this.tabId) return;
+
+        if (msg.type === "TAB_PING" || msg.type === "TAB_PONG" || msg.type === "TAB_STATE") {
+          this.peerTabs.set(msg.from, {
+            tabId: msg.from,
+            startedAt: Number(msg.startedAt || Date.now()),
+            isRecording: Boolean(msg.isRecording),
+            isListening: Boolean(msg.isListening),
+            lineCount: Number(msg.lineCount || 0),
+            hasDirectVtt: Boolean(msg.hasDirectVtt),
+            openedAsRelay: Boolean(msg.openedAsRelay)
+          });
+          if (msg.type === "TAB_PING") {
+            this.#postTabMessage({ type: "TAB_PONG", ...this.#buildTabStatusPayload() });
+          }
+          this.#evaluatePeerStatus();
+        } else if (msg.type === "TAB_CLOSING") {
+          this.peerTabs.delete(msg.from);
+          this.#evaluatePeerStatus();
+        } else if (msg.type === "RELAY_SNAPSHOT" && msg.snapshot) {
+          await this.#handleIncomingSnapshot(msg.snapshot, "bookmarklet");
+          if (msg.isHello && !this.isRelayPeer) {
+            this.onToast("Connected to AboveVTT via your helper tab! (Recording uninterrupted)");
+            if (this.store.settings?.autoSyncPartySheets !== false) {
+              this.refreshAllPartySheets(true, false).catch(() => {});
+            }
+          }
+        } else if (msg.type === "RELAY_ROLL_BATCH" && Array.isArray(msg.commands)) {
+          if (this.remoteWindow && !this.remoteWindow.closed) {
+            try {
+              this.remoteWindow.postMessage(
+                {
+                  source: "dnd-copilot-dashboard",
+                  type: "EXECUTE_VTT_ROLL_BATCH",
+                  commands: msg.commands,
+                  characterId: msg.characterId || ""
+                },
+                "*"
+              );
+            } catch (_) {}
+          }
+        } else if (msg.type === "RELAY_REQUEST_SNAPSHOT") {
+          if (this.remoteWindow && !this.remoteWindow.closed) {
+            try {
+              this.remoteWindow.postMessage(
+                { source: "dnd-copilot-dashboard", type: "REQUEST_SNAPSHOT" },
+                "*"
+              );
+            } catch (_) {}
+          }
+        } else if (msg.type === "RELAY_ROLL_COACH") {
+          if (this.remoteWindow && !this.remoteWindow.closed) {
+            try {
+              this.remoteWindow.postMessage(
+                {
+                  source: "dnd-copilot-dashboard",
+                  type: "SHOW_ROLL_COACH",
+                  title: msg.title,
+                  sayScript: msg.sayScript
+                },
+                "*"
+              );
+            } catch (_) {}
+          }
+        } else if (msg.type === "RELAY_ROLL_CONTEXT") {
+          if (this.remoteWindow && !this.remoteWindow.closed) {
+            try {
+              this.remoteWindow.postMessage(
+                {
+                  source: "dnd-copilot-dashboard",
+                  type: "SYNC_ROLL_CONTEXT",
+                  myChar: msg.myChar,
+                  party: msg.party
+                },
+                "*"
+              );
+            } catch (_) {}
+          }
+        } else if (msg.type === "RELAY_FETCH_CHARACTER" && msg.requestId && msg.characterId) {
+          if (this.remoteWindow && !this.remoteWindow.closed) {
+            try {
+              const json = await this.#fetchViaBookmarkletBridge(msg.characterId);
+              this.#postTabMessage({
+                type: "RELAY_FETCH_CHARACTER_RESULT",
+                target: msg.from,
+                requestId: msg.requestId,
+                ok: true,
+                json
+              });
+            } catch (err) {
+              this.#postTabMessage({
+                type: "RELAY_FETCH_CHARACTER_RESULT",
+                target: msg.from,
+                requestId: msg.requestId,
+                ok: false,
+                error: err?.message || String(err)
+              });
+            }
+          }
+        } else if (
+          msg.type === "RELAY_FETCH_CHARACTER_RESULT" &&
+          msg.target === this.tabId &&
+          msg.requestId
+        ) {
+          const pending = this.peerPendingCharRequests.get(String(msg.requestId));
+          if (pending) {
+            this.peerPendingCharRequests.delete(String(msg.requestId));
+            if (msg.ok && msg.json) {
+              pending.resolve(msg.json);
+            } else {
+              pending.reject(new Error(msg.error || "Peer relay failed to fetch character sheet"));
+            }
+          }
+        }
+      };
+
+      this.#postTabMessage({ type: "TAB_PING", ...this.#buildTabStatusPayload() });
+
+      if (typeof window?.addEventListener === "function") {
+        window.addEventListener("beforeunload", () => {
+          this.#postTabMessage({ type: "TAB_CLOSING" });
+          try {
+            this.tabChannel?.close?.();
+          } catch (_) {}
+        });
       }
     }
 
@@ -198,6 +444,14 @@
           return { sent: true, via: "bookmarklet" };
         } catch (_) {}
       }
+      if (this.tabChannel && this.hasLivePeerBridge()) {
+        this.#postTabMessage({
+          type: "RELAY_ROLL_BATCH",
+          commands,
+          characterId
+        });
+        return { sent: true, via: "bookmarklet-relay" };
+      }
       return { sent: false, via: "none" };
     }
 
@@ -247,6 +501,8 @@
             "*"
           );
         } catch (_) {}
+      } else if (this.tabChannel && this.hasLivePeerBridge()) {
+        this.#postTabMessage({ type: "RELAY_ROLL_CONTEXT", myChar, party: st.party });
       }
     }
 
@@ -263,6 +519,8 @@
             "*"
           );
         } catch (_) {}
+      } else if (this.tabChannel && this.hasLivePeerBridge()) {
+        this.#postTabMessage({ type: "RELAY_ROLL_COACH", title, sayScript });
       }
     }
 
@@ -285,6 +543,10 @@
           );
           return true;
         } catch (_) {}
+      }
+      if (this.tabChannel && this.hasLivePeerBridge()) {
+        this.#postTabMessage({ type: "RELAY_REQUEST_SNAPSHOT" });
+        return true;
       }
       return false;
     }
@@ -322,6 +584,15 @@
       if (!rawJson && this.remoteWindow) {
         try {
           rawJson = await this.#fetchViaBookmarkletBridge(charId);
+        } catch (_) {
+          rawJson = null;
+        }
+      }
+
+      // 2a. Peer-tab BroadcastChannel relay (when another Dashboard tab holds the AboveVTT window handle)
+      if (!rawJson && this.tabChannel && this.hasLivePeerBridge()) {
+        try {
+          rawJson = await this.#fetchViaPeerRelayBridge(charId);
         } catch (_) {
           rawJson = null;
         }
@@ -432,7 +703,11 @@
           this.onToast(
             `Updated ${updated}/${ids.length} public sheet(s) from D&D Beyond! (${privateCount} private sheet(s) need the Extension or Bookmarklet)`
           );
-        } else if (!this.isExtensionContext() && (!this.remoteWindow || this.remoteWindow.closed)) {
+        } else if (
+          !this.isExtensionContext() &&
+          (!this.remoteWindow || this.remoteWindow.closed) &&
+          !this.hasLivePeerBridge()
+        ) {
           this.onToast(
             "To update sheets in web mode, click your ⚔️ Sync AboveVTT bookmarklet on your D&D Beyond tab once!"
           );
@@ -476,6 +751,37 @@
           },
           "*"
         );
+      });
+    }
+
+    #fetchViaPeerRelayBridge(charId) {
+      return new Promise((resolve, reject) => {
+        if (!this.tabChannel) {
+          reject(new Error("Tab relay channel unavailable."));
+          return;
+        }
+        const requestId = `preq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const timer = setTimeout(() => {
+          this.peerPendingCharRequests.delete(requestId);
+          reject(new Error("Timed out waiting for peer tab D&D Beyond response."));
+        }, 7000);
+
+        this.peerPendingCharRequests.set(requestId, {
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
+
+        this.#postTabMessage({
+          type: "RELAY_FETCH_CHARACTER",
+          requestId,
+          characterId: charId
+        });
       });
     }
 
@@ -588,11 +894,27 @@
      * to this Dashboard URL without requiring Chrome Extension permissions!
      */
     buildBookmarkletCode(dashboardUrl) {
-      const targetUrl = dashboardUrl || window.location.href.split("#")[0];
+      let targetUrl = String(dashboardUrl || window.location.href || "").split("#")[0];
+      try {
+        const parsedUrl = new URL(targetUrl);
+        parsedUrl.searchParams.delete("bridge_relay");
+        targetUrl = parsedUrl.toString();
+      } catch (_) {
+        targetUrl = targetUrl.replace(/[?&]bridge_relay=1\b/g, "").replace(/\?$/, "");
+      }
       const script = `(function(){
         var DASH=${JSON.stringify(targetUrl)};
         var win=window.__dndCopilotWin;
-        if(!win||win.closed){win=window.open(DASH,'dnd_copilot_dashboard');window.__dndCopilotWin=win;}
+        if(!win||win.closed){
+          win=window.open('','dnd_copilot_dashboard');
+          var needNav=false;
+          try{needNav=!win||!win.location||win.location.href==='about:blank'||win.location.href==='';}catch(_){needNav=false;}
+          var dest=DASH+(DASH.indexOf('?')>=0?'&':'?')+'bridge_relay=1';
+          if(!win){win=window.open(dest,'dnd_copilot_dashboard');}
+          else if(needNav){win.location.href=dest;}
+          window.__dndCopilotWin=win;
+        }
+        try{if(win&&win.focus)win.focus();}catch(_){}
         function vis(el){if(!el)return false;var s=getComputedStyle(el);return s.display!=='none'&&s.visibility!=='hidden'&&parseFloat(s.opacity||'1')>0;}
         function cid(s){var m=String(s||'').match(/characters\\/(\\d{4,12})/i)||String(s||'').match(/(?:^|\\/)(\\d{6,12})(?:$|[/?#])/);return m?m[1]:null;}
         function snap(){
@@ -683,6 +1005,7 @@
           badge.style.cssText='position:fixed;bottom:10px;left:10px;z-index:999999;background:#131826;color:#f3c969;border:1px solid #d9a441;padding:4px 10px;border-radius:999px;font:600 12px system-ui;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.5);';
           document.body.appendChild(badge);
         }
+        send('BOOKMARKLET_HELLO',snap());
         setTimeout(function(){send('BOOKMARKLET_HELLO',snap());},700);
       })();`;
 

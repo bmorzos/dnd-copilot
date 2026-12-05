@@ -58,6 +58,9 @@
     </div>
 
     <div class="topbar-group">
+      <button id="btnNewSessionTop" class="btn btn-new-session" type="button" title="Archive current transcript and start a fresh session (keeps your B.U.G.S. party sheets &amp; API keys)">
+        ✨ New Session
+      </button>
       <button id="btnOpenSavedModal" class="btn btn-action" title="Download or view saved session transcripts &amp; audio recordings">
         💾 Saved
       </button>
@@ -69,6 +72,15 @@
   <div id="healthAlertBanner" class="health-alert-bar hidden" role="alert">
     <span id="healthAlertText"></span>
     <button id="btnDismissHealthAlert" type="button" class="btn btn-quiet">Dismiss</button>
+  </div>
+
+  <!-- DUPLICATE TAB / BOOKMARKLET RELAY WARNING BANNER -->
+  <div id="duplicateTabBanner" class="duplicate-tab-bar hidden" role="alert">
+    <span id="duplicateTabText"></span>
+    <div class="simple-row">
+      <button id="btnTakeOverTab" type="button" class="btn btn-quiet">Use This Tab Instead</button>
+      <button id="btnDismissDuplicateTab" type="button" class="btn btn-quiet">Dismiss</button>
+    </div>
   </div>
 
   <!-- AUDIO FILE BAR (ONLY VISIBLE WHEN PLAYING A PAST RECORDING) -->
@@ -309,7 +321,8 @@
           <strong>AboveVTT Connection (<span id="extDetectedText">Checking...</span>)</strong>
           <p class="muted-p">
             If running as an unpacked Chrome extension, any open D&amp;D Beyond / AboveVTT tab connects automatically!
-            On a locked-down work Mac without extensions, drag this bookmark to your Bookmarks Bar and click it on your AboveVTT tab:
+            On a locked-down work Mac without extensions, <strong>drag</strong> this gold button to your Bookmarks Bar (don't click it here), then click it on your AboveVTT tab.
+            If D&amp;D Copilot is already open or recording in another tab, it connects straight to your open tab without interrupting your recording.
           </p>
           <div class="simple-row" style="margin-top:8px;">
             <a id="bookmarkletDragLink" class="bookmarklet-pill" href="#bookmarklet">⚔️ Sync AboveVTT</a>
@@ -455,111 +468,121 @@
 
   <!-- MODAL 3: SIMPLE SETTINGS (GROQ & GEMINI KEYS) -->
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
+    <div class="modal-card settings-modal-card">
       <div class="modal-header">
         <h2>Settings</h2>
         <button class="btn-close" data-close-modal="settingsModal">✕</button>
       </div>
-      <div class="modal-body">
-        <div class="field">
-          <span class="field-label">Microphone Input</span>
-          <div class="simple-row">
-            <select id="settingMicDevice" class="select">
-              <option value="">System Default Microphone</option>
-            </select>
-            <button id="btnRefreshMics" type="button" class="btn btn-quiet" title="Refresh audio input devices">↻</button>
+      <div class="modal-body settings-modal-body">
+        <div class="settings-columns">
+          <div class="settings-col">
+            <div class="settings-section-title">🎙️ Audio &amp; Live Tracking</div>
+
+            <div class="field">
+              <span class="field-label">Microphone Input</span>
+              <div class="simple-row">
+                <select id="settingMicDevice" class="select">
+                  <option value="">System Default Microphone</option>
+                </select>
+                <button id="btnRefreshMics" type="button" class="btn btn-quiet" title="Refresh audio input devices">↻</button>
+              </div>
+              <span class="field-hint">Lock your center-table USB mic so Chrome can't fall back to a laptop pinhole mic.</span>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="settingRawRoomAudio" type="checkbox" checked />
+              <span>
+                <strong>Raw Room Table Audio (Recommended)</strong><br />
+                <span class="field-hint">Disables Zoom noise suppression &amp; AGC so quieter players stay clear.</span>
+              </span>
+            </label>
+
+            <label class="checkbox-row">
+              <input id="settingAutoUpdateSheets" type="checkbox" checked />
+              <span>
+                <strong>Auto-update Party Sheets from Live Speech</strong><br />
+                <span class="field-hint">Tracks spell slots, HP, Inspiration, Concentration &amp; conditions (1-click Undo).</span>
+              </span>
+            </label>
+
+            <div class="settings-grid">
+              <label class="field">
+                <span class="field-label">Backup Recording Bitrate</span>
+                <select id="settingRecordingBitrate" class="select">
+                  <option value="64000">64 kbps (~29 MB/hr)</option>
+                  <option value="96000">96 kbps (~43 MB/hr — Recommended)</option>
+                  <option value="128000">128 kbps (~58 MB/hr)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span class="field-label">Groq Whisper Model</span>
+                <select id="settingGroqWhisperModel" class="select">
+                  <option value="whisper-large-v3">whisper-large-v3 (Best Accuracy)</option>
+                  <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (Faster)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span class="field-label">AI Brain Preference</span>
+              <select id="settingAiProvider" class="select">
+                <option value="auto">Automatic (Uses Groq or Gemini key if entered, otherwise $0 Local)</option>
+                <option value="groq">Groq (GPT-OSS 120B / Fast Cloud)</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="local-free">Free Offline Rules Engine ($0, no key)</option>
+              </select>
+            </label>
           </div>
-          <span class="field-hint">Pick your center-table USB mic so Windows/Chrome cannot fall back to a laptop pinhole mic.</span>
+
+          <div class="settings-col">
+            <div class="settings-section-title">🔑 API Keys &amp; Campaign Glossary</div>
+
+            <label class="field">
+              <span class="field-label">Groq API Key (Recommended — console.groq.com/keys)</span>
+              <input
+                id="settingGroqKey"
+                type="password"
+                class="input"
+                placeholder="gsk_... (powers Groq Whisper speech + fast AI advice)"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field-label">Deepgram API Key (Optional — Nova-3 Speaker Diarization)</span>
+              <input
+                id="settingDeepgramKey"
+                type="password"
+                class="input"
+                placeholder="dg_... (powers Speaker 1 / Speaker 2 labels &amp; keyterms)"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field-label">Optional Gemini API Key (Leave blank for Groq / $0 Local)</span>
+              <input
+                id="settingApiKey"
+                type="password"
+                class="input"
+                placeholder="AIza... (optional)"
+                autocomplete="off"
+              />
+            </label>
+
+            <label class="field">
+              <span class="field-label">Campaign Vocabulary / Glossary (Comma or newline)</span>
+              <textarea
+                id="settingCampaignGlossary"
+                class="textarea"
+                rows="3"
+                placeholder="Phandalin, Zorzula's Rest, Ruxithid, Duergar, Moradin, Gond, B.U.G.S., Gonloar, Munder, Patty, Rain..."
+              ></textarea>
+              <span class="field-hint">Auto-seeded into Groq Whisper &amp; Deepgram Nova-3 alongside party sheets &amp; NPCs.</span>
+            </label>
+          </div>
         </div>
-
-        <label class="checkbox-row">
-          <input id="settingRawRoomAudio" type="checkbox" checked />
-          <span>
-            <strong>Raw Room Table Audio (Recommended)</strong><br />
-            <span class="field-hint">Disables Zoom-style noise suppression &amp; AGC so quieter/farther players aren't muted, using a gentle room high-pass &amp; leveler instead.</span>
-          </span>
-        </label>
-
-        <label class="checkbox-row">
-          <input id="settingAutoUpdateSheets" type="checkbox" checked />
-          <span>
-            <strong>Auto-update Party Sheets from Live Speech (Recommended)</strong><br />
-            <span class="field-hint">Automatically deducts cast spell slots, tracks damage/healing, Inspiration, Concentration &amp; conditions while listening (with 1-click Undo).</span>
-          </span>
-        </label>
-
-        <div class="settings-grid">
-          <label class="field">
-            <span class="field-label">Backup Recording Bitrate</span>
-            <select id="settingRecordingBitrate" class="select">
-              <option value="64000">64 kbps (~29 MB/hr)</option>
-              <option value="96000">96 kbps (~43 MB/hr — Recommended)</option>
-              <option value="128000">128 kbps (~58 MB/hr)</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span class="field-label">Groq Whisper Model</span>
-            <select id="settingGroqWhisperModel" class="select">
-              <option value="whisper-large-v3">whisper-large-v3 (Best Accuracy)</option>
-              <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (Faster)</option>
-            </select>
-          </label>
-        </div>
-
-        <label class="field">
-          <span class="field-label">Groq API Key (Recommended — Free Tier at console.groq.com/keys)</span>
-          <input
-            id="settingGroqKey"
-            type="password"
-            class="input"
-            placeholder="gsk_... (powers Groq Whisper speech + fast AI advice)"
-            autocomplete="off"
-          />
-        </label>
-
-        <label class="field">
-          <span class="field-label">Deepgram API Key (Optional — Live &amp; Post-Session Speaker Diarization)</span>
-          <input
-            id="settingDeepgramKey"
-            type="password"
-            class="input"
-            placeholder="dg_... (powers Nova-3 Speaker 1 / Speaker 2 labels &amp; keyterms)"
-            autocomplete="off"
-          />
-        </label>
-
-        <label class="field">
-          <span class="field-label">Campaign Vocabulary / Glossary (Comma or newline separated)</span>
-          <textarea
-            id="settingCampaignGlossary"
-            class="textarea"
-            rows="2"
-            placeholder="Phandalin, Zorzula's Rest, Ruxithid, Duergar, Moradin, Gond, B.U.G.S., Gonloar, Munder, Patty, Rain..."
-          ></textarea>
-          <span class="field-hint">Seeded automatically into Groq Whisper &amp; Deepgram Nova-3 alongside your synced party sheets &amp; NPCs.</span>
-        </label>
-
-        <label class="field">
-          <span class="field-label">Optional Gemini API Key (Leave blank if using Groq or Free Local Mode)</span>
-          <input
-            id="settingApiKey"
-            type="password"
-            class="input"
-            placeholder="AIza... (optional)"
-            autocomplete="off"
-          />
-        </label>
-
-        <label class="field">
-          <span class="field-label">AI Brain Preference</span>
-          <select id="settingAiProvider" class="select">
-            <option value="auto">Automatic (Uses Groq or Gemini key if entered, otherwise $0 Local)</option>
-            <option value="groq">Groq (GPT-OSS 120B / Fast Cloud)</option>
-            <option value="gemini">Google Gemini</option>
-            <option value="local-free">Free Offline Rules Engine ($0, no key)</option>
-          </select>
-        </label>
 
         <div class="modal-footer">
           <div class="simple-row">
