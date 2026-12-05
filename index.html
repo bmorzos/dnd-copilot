@@ -8,52 +8,28 @@
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
-  <!-- CLEAN, SIMPLE TOP BAR -->
+  <!-- MINIMAL LIVE TOP BAR -->
   <header class="topbar">
     <div class="topbar-group">
       <img src="icons/icon48.png" alt="d20" class="brand-icon" />
       <span class="brand-title">D&amp;D Copilot</span>
-      <button id="btnOpenBridgeModal" class="status-pill">
+      <button id="btnOpenBridgeModal" class="status-pill" type="button">
         <span class="status-dot"></span>
         <span id="bridgeStatusText">AboveVTT</span>
       </button>
     </div>
 
     <div class="topbar-group topbar-center">
-      <button id="btnToggleMic" class="btn btn-listen" title="Listen via your microphone (live table)">
-        <span id="micBtnLabel">🎙️ Mic</span>
+      <button id="btnLiveSession" class="btn btn-live-primary" type="button" title="Start listening + crash-safe audio backup in one click">
+        <span id="liveSessionLabel">🎙️ Live + Record</span>
       </button>
-
-      <button id="btnSystemAudio" class="btn btn-quiet" title="Capture audio playing in another Chrome tab, VLC, YouTube, or Windows Media Player (works with headphones!)">
-        <span id="sysAudioBtnLabel">🔊 PC Audio</span>
-      </button>
-
-      <button id="btnLoadAudioFile" class="btn btn-quiet" title="Open and play a recorded session audio/video file">
-        📂 Audio File
-      </button>
-      <input id="audioFileInput" type="file" accept="audio/*,video/*" class="hidden" />
-
-      <button id="btnOpenFastPlay" class="btn btn-quiet" title="Fast-play a past Drive or uploaded transcript across all panels">
-        ⏩ Fast Play
-      </button>
-
-      <button id="btnOpenRollModal" class="btn btn-action" title="Roll with all D&amp;D Beyond sheet bonuses, feats, items &amp; party auras">
-        🎲 Roll
-      </button>
-
-      <!-- 1-CLICK CHROME <-> GROQ <-> DEEPGRAM SWITCH -->
-      <div class="engine-switch" role="group" aria-label="Speech Engine">
-        <button id="btnEngineChrome" class="engine-opt active" type="button">Chrome</button>
-        <button id="btnEngineGroq" class="engine-opt" type="button">Groq</button>
-        <button id="btnEngineDeepgram" class="engine-opt" type="button" title="Deepgram Nova-3 Live Streaming + Speaker Diarization">Deepgram</button>
-      </div>
 
       <div class="vu-wrap" title="Live audio level">
         <div id="vuBarFill" class="vu-fill"></div>
       </div>
 
-      <button id="btnToggleRecord" class="btn btn-quiet" title="Record session audio (auto-saved every 5s)">
-        <span id="recordBtnLabel">⏺ Record</span>
+      <button id="btnOpenRollModal" class="btn btn-action" type="button" title="Roll with all D&amp;D Beyond sheet bonuses, feats, items &amp; party auras">
+        🎲 Roll
       </button>
     </div>
 
@@ -61,10 +37,49 @@
       <button id="btnNewSessionTop" class="btn btn-new-session" type="button" title="Archive current transcript and start a fresh session (keeps your B.U.G.S. party sheets &amp; API keys)">
         ✨ New Session
       </button>
-      <button id="btnOpenSavedModal" class="btn btn-action" title="Download or view saved session transcripts &amp; audio recordings">
-        💾 Saved
-      </button>
-      <button id="btnOpenSettings" class="btn btn-quiet">⚙️ Settings</button>
+
+      <div class="tools-menu-wrap">
+        <button id="btnToolsMenu" class="btn btn-quiet" type="button" aria-haspopup="true" aria-expanded="false" title="Audio engines, replay tools, saved recordings &amp; settings">
+          ⋯ Tools
+        </button>
+
+        <div id="toolsPopover" class="tools-popover hidden" role="menu">
+          <div class="tools-section-label">Speech Engine</div>
+          <div class="engine-switch" role="group" aria-label="Speech Engine">
+            <button id="btnEngineChrome" class="engine-opt active" type="button">Chrome</button>
+            <button id="btnEngineGroq" class="engine-opt" type="button">Groq</button>
+            <button id="btnEngineDeepgram" class="engine-opt" type="button" title="Deepgram Nova-3 Live Streaming + Speaker Diarization">Deepgram</button>
+          </div>
+
+          <div class="tools-divider"></div>
+          <div class="tools-section-label">Audio &amp; Replay</div>
+          <button id="btnToggleMic" class="btn btn-quiet" type="button" title="Listen via microphone only (no audio file backup)">
+            <span id="micBtnLabel">🎙️ Mic Only</span>
+          </button>
+          <button id="btnToggleRecord" class="btn btn-quiet" type="button" title="Record session audio backup only">
+            <span id="recordBtnLabel">⏺ Record Only</span>
+          </button>
+          <button id="btnSystemAudio" class="btn btn-quiet" type="button" title="Capture audio playing in another Chrome tab, VLC, YouTube, or media player">
+            <span id="sysAudioBtnLabel">🔊 PC Audio</span>
+          </button>
+          <button id="btnLoadAudioFile" class="btn btn-quiet" type="button" title="Open and play a recorded session audio/video file">
+            📂 Audio File
+          </button>
+          <input id="audioFileInput" type="file" accept="audio/*,video/*" class="hidden" />
+          <button id="btnOpenFastPlay" class="btn btn-quiet" type="button" title="Fast-play a past Drive or uploaded transcript across all panels">
+            ⏩ Fast Play
+          </button>
+
+          <div class="tools-divider"></div>
+          <div class="tools-section-label">Archive &amp; Setup</div>
+          <button id="btnOpenSavedModal" class="btn btn-quiet" type="button" title="Download or view saved session transcripts &amp; audio recordings">
+            💾 Saved &amp; Recordings
+          </button>
+          <button id="btnOpenSettings" class="btn btn-quiet" type="button">
+            ⚙️ Settings
+          </button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -152,12 +167,12 @@
 
     <div id="colSplitter1" class="col-splitter" role="separator" aria-orientation="vertical" title="Drag to resize columns (double-click to reset)"></div>
 
-    <!-- COLUMN 2: ONE FOCUS AT A TIME (LIVE IDEAS | PUZZLE | COMBAT) -->
+    <!-- COLUMN 2: ONE FOCUS AT A TIME (YOUR MOVE | COMBAT | PUZZLE) -->
     <section class="panel col-focus">
       <div class="focus-tabs" role="tablist">
-        <button class="focus-tab active" data-tab="advisor" type="button">💡 Live Ideas</button>
+        <button class="focus-tab active" data-tab="advisor" type="button">💡 Your Move</button>
+        <button class="focus-tab" data-tab="combat" type="button">⚔️ Combat <span id="combatLiveDot" class="combat-live-dot hidden" title="Combat active"></span></button>
         <button class="focus-tab" data-tab="puzzle" type="button">🧩 Puzzle</button>
-        <button class="focus-tab" data-tab="combat" type="button">⚔️ Combat</button>
       </div>
 
       <!-- TAB 1: CONTINUOUS LIVE IDEAS, SPELLS & THINGS TO TRY -->
@@ -168,16 +183,16 @@
             <button id="btnOpenPastSessions" type="button" class="btn btn-quiet" title="Import or manage past sessions for Live Ideas">
               📚 Past (<span id="pastSessionCount">0</span>)
             </button>
-            <button id="btnRunAdvisor" type="button" class="btn btn-primary">↻ Ideas Now</button>
+            <button id="btnRunAdvisor" type="button" class="btn btn-primary">↻ Refresh</button>
           </div>
         </div>
 
-        <div id="quickActionStrip" class="quick-action-strip"></div>
+        <div id="quickActionStrip" class="quick-action-strip hidden"></div>
 
         <div id="concentrationAlert" class="alert-box hidden"></div>
         <div id="pastSessionTieInBox" class="past-tiein-box hidden"></div>
         <p id="advisorOverview" class="lead-text">
-          Listening for table talk — live ideas, spells, and things to try will update here automatically as you play.
+          Ready — hit 🎙️ Live + Record above and your top 2–3 moves will appear here as the table plays.
         </p>
         <div id="advisorCustomAnswer" class="answer-box hidden"></div>
 
@@ -251,11 +266,15 @@
 
         <div id="enemyList" class="stack-list"></div>
 
-        <h3 class="section-heading">⚔️ Combat Action Feed</h3>
-        <div id="combatEventsList" class="rolls-list"></div>
+        <details class="combat-log-drawer">
+          <summary>⚔️ Combat Action Feed</summary>
+          <div id="combatEventsList" class="rolls-list"></div>
+        </details>
 
-        <h3 class="section-heading">Recent Rolls (AboveVTT)</h3>
-        <div id="gameLogList" class="rolls-list"></div>
+        <details class="combat-log-drawer">
+          <summary>🎲 Recent Rolls (AboveVTT)</summary>
+          <div id="gameLogList" class="rolls-list"></div>
+        </details>
       </div>
     </section>
 

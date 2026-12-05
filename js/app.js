@@ -30,6 +30,26 @@
   let localProfileReady = false;
   let localProfileSyncTimer = null;
   let lastLocalProfileHash = "";
+  let lastAutoCombatState = null;
+  let userPinnedTab = false;
+  let lastRecStatus = { isRecording: false, elapsedLabel: "" };
+  const expandedTeammateIds = new Set();
+
+  function updateLiveSessionButton() {
+    const btn = el("btnLiveSession");
+    const lbl = el("liveSessionLabel");
+    if (!btn || !lbl) return;
+    const isRec = Boolean(sessionRecorder?.isRecording);
+    const isLis = Boolean(audioListener?.isListening);
+    btn.classList.toggle("live-active", isRec || isLis);
+    if (isRec) {
+      lbl.textContent = `⏹ Live · ${lastRecStatus.elapsedLabel || "REC"}`;
+    } else if (isLis) {
+      lbl.textContent = "⏹ Listening";
+    } else {
+      lbl.textContent = "🎙️ Live + Record";
+    }
+  }
 
   function el(id) {
     return document.getElementById(id);
@@ -305,14 +325,16 @@
 
   sessionRecorder = new global.DnDCopilot.SessionRecorder(
     (recStatus) => {
+      lastRecStatus = recStatus || { isRecording: false, elapsedLabel: "" };
       const recBtn = el("btnToggleRecord");
       const recLbl = el("recordBtnLabel");
       if (recBtn && recLbl) {
         recBtn.classList.toggle("recording", recStatus.isRecording);
         recLbl.textContent = recStatus.isRecording
           ? `⏹ ${recStatus.elapsedLabel}`
-          : "⏺ Record";
+          : "⏺ Record Only";
       }
+      updateLiveSessionButton();
       bridge.notifyTabStatusChanged();
       if (!el("savedModal")?.classList.contains("hidden")) {
         renderSavedModal();
@@ -336,7 +358,7 @@
       const micBtn = el("btnToggleMic");
       const micLbl = el("micBtnLabel");
       if (micBtn) micBtn.classList.toggle("listening", listening && source === "mic");
-      if (micLbl) micLbl.textContent = listening && source === "mic" ? "⏹ Stop Mic" : "🎙️ Mic";
+      if (micLbl) micLbl.textContent = listening && source === "mic" ? "⏹ Stop Mic" : "🎙️ Mic Only";
 
       const sysBtn = el("btnSystemAudio");
       const sysLbl = el("sysAudioBtnLabel");
@@ -347,6 +369,7 @@
       const fileBtn = el("btnLoadAudioFile");
       if (fileBtn) fileBtn.classList.toggle("listening", listening && source === "file");
 
+      updateLiveSessionButton();
       bridge.notifyTabStatusChanged();
       renderTopBar(store.state, store.settings);
     },
@@ -449,6 +472,7 @@
     el("btnEngineChrome").classList.toggle("active", mode === "chrome");
     el("btnEngineGroq").classList.toggle("active", mode === "groq");
     el("btnEngineDeepgram")?.classList.toggle("active", mode === "deepgram");
+    updateLiveSessionButton();
   }
 
   function renderWhatsGoingOn(state) {
@@ -468,7 +492,7 @@
     el("situationHeadline").textContent =
       sit.headline || "Ready to listen to your game.";
 
-    const bullets = sit.summaryBullets || [];
+    const bullets = (sit.summaryBullets || []).slice(0, 3);
     el("situationBullets").innerHTML = bullets
       .map((b) => `<li>${escapeHtml(b)}</li>`)
       .join("");
@@ -478,28 +502,17 @@
     if (objs.length > 0) {
       objBox.classList.remove("hidden");
       objBox.innerHTML = `<strong>Current Goals</strong>${objs
+        .slice(0, 3)
         .map((o) => `<div>• ${escapeHtml(o)}</div>`)
         .join("")}`;
     } else {
       objBox.classList.add("hidden");
     }
 
-    const moves = sit.suggestedNextMoves || [];
     const movesBox = el("situationNextMoves");
     if (movesBox) {
-      if (moves.length > 0) {
-        movesBox.classList.remove("hidden");
-        movesBox.innerHTML = `<strong>⚡ What You Can Do Right Now</strong>${moves
-          .map(
-            (m) =>
-              `<button type="button" class="next-move-btn" data-try-move="${escapeHtml(m)}">→ ${escapeHtml(
-                m
-              )}</button>`
-          )
-          .join("")}`;
-      } else {
-        movesBox.classList.add("hidden");
-      }
+      movesBox.classList.add("hidden");
+      movesBox.innerHTML = "";
     }
 
     const npcs = sit.notableNpcs || [];
@@ -573,6 +586,28 @@
   }
 
   function renderCenterFocus(state) {
+    const isInCombatNow = Boolean(
+      state.combat?.inCombat ||
+        String(state.situation?.sceneMode || "").toLowerCase() === "combat"
+    );
+    el("combatLiveDot")?.classList.toggle("hidden", !isInCombatNow);
+
+    if (lastAutoCombatState === null) {
+      if (isInCombatNow && !userPinnedTab) {
+        activeTab = "combat";
+      }
+    } else if (isInCombatNow !== lastAutoCombatState) {
+      userPinnedTab = false;
+      if (isInCombatNow && activeTab !== "combat") {
+        activeTab = "combat";
+        showToast("⚔️ Combat detected — switched to Combat HUD");
+      } else if (!isInCombatNow && activeTab === "combat") {
+        activeTab = "advisor";
+        showToast("💡 Combat ended — back to Your Move");
+      }
+    }
+    lastAutoCombatState = isInCombatNow;
+
     el("viewAdvisor").classList.toggle("hidden", activeTab !== "advisor");
     el("viewPuzzle").classList.toggle("hidden", activeTab !== "puzzle");
     el("viewCombat").classList.toggle("hidden", activeTab !== "combat");
@@ -599,9 +634,7 @@
     const myChar =
       state.party.find((p) => String(p.id) === String(state.myCharacterId)) || state.party[0] || null;
     if (myChar) {
-      el("playingAsLabel").textContent = state.advisor?.lastAdvisedAt
-        ? `★ ${myChar.name} · Updated ${formatTime(state.advisor.lastAdvisedAt)}`
-        : `★ ${myChar.name} · Auto-updating`;
+      el("playingAsLabel").textContent = `★ ${myChar.name}`;
     } else {
       el("playingAsLabel").textContent = "Select ★ Me on your hero →";
     }
@@ -618,16 +651,8 @@
 
     const quickStrip = el("quickActionStrip");
     if (quickStrip) {
-      const slotBits = (myChar?.spellSlots || [])
-        .map((s) => `${s.isPact ? "P" : "L"}${s.level}:${s.remaining}`)
-        .join(" · ");
-      quickStrip.innerHTML = `
-        <button type="button" class="btn btn-action quick-action-btn" data-quick-roll-cat="spells">🎲 Roll Spell</button>
-        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-roll-cat="saves">🛡️ Save</button>
-        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-roll-cat="skills">🔎 Skill</button>
-        <button type="button" class="btn btn-quiet quick-action-btn" data-quick-tab="combat">⚔️ Combat</button>
-        ${slotBits ? `<span class="quick-slots-pill" title="Remaining Spell Slots">${escapeHtml(slotBits)}</span>` : ""}
-      `;
+      quickStrip.classList.add("hidden");
+      quickStrip.innerHTML = "";
     }
 
     const findMatchingRollSpec = (actionText) => {
@@ -664,8 +689,17 @@
       }
     }
 
-    if (state.advisor.tacticalOverview) {
-      el("advisorOverview").textContent = state.advisor.tacticalOverview;
+    const topRecs = (state.advisor.recommendations || []).slice(0, 3);
+    const overviewEl = el("advisorOverview");
+    if (overviewEl) {
+      if (topRecs.length > 0) {
+        overviewEl.classList.add("hidden");
+      } else {
+        overviewEl.classList.remove("hidden");
+        if (state.advisor.tacticalOverview) {
+          overviewEl.textContent = state.advisor.tacticalOverview;
+        }
+      }
     }
 
     const customBox = el("advisorCustomAnswer");
@@ -676,7 +710,7 @@
       customBox.classList.add("hidden");
     }
 
-    el("advisorRecommendations").innerHTML = (state.advisor.recommendations || [])
+    el("advisorRecommendations").innerHTML = topRecs
       .map((r) => {
         const cat = getIdeaCategoryBadge(r);
         const matchedSpec = findMatchingRollSpec(r.spellOrAction);
@@ -685,6 +719,8 @@
               matchedSpec.id
             )}" title="Prep & roll ${escapeHtml(matchedSpec.name)}">🎲 Roll</button>`
           : "";
+        const slotText = reconcileSlotInfoWithSheet(r.slotInfo, myChar);
+        const slotDisplay = slotText && !/^none$/i.test(slotText.trim()) ? escapeHtml(slotText) : "";
         const cleanSay = String(r.sayThis || "").replace(/^["“]|["”]$/g, "").trim();
         const sayQuoteHtml = cleanSay
           ? `<div class="idea-say-quote"><span>💬 “${escapeHtml(cleanSay)}”</span><button type="button" class="btn btn-quiet idea-copy-btn" data-copy-say="${escapeHtml(
@@ -698,10 +734,11 @@
               <span class="idea-cat-badge ${cat.cls}">${escapeHtml(cat.label)}</span>
               ${escapeHtml(r.rank)}. ${escapeHtml(r.spellOrAction)}
             </span>
-            <span class="big-card-meta">
-              ${escapeHtml(reconcileSlotInfoWithSheet(r.slotInfo, myChar))}
-              ${rollBtnHtml}
-            </span>
+            ${
+              slotDisplay || rollBtnHtml
+                ? `<span class="big-card-meta">${slotDisplay}${rollBtnHtml}</span>`
+                : ""
+            }
           </div>
           ${sayQuoteHtml}
           <p class="big-card-desc">${escapeHtml(r.whyBest)}</p>
@@ -1063,14 +1100,58 @@
       return;
     }
 
-    listEl.innerHTML = state.party
+    const sortedParty = [...state.party].sort((a, b) => {
+      const aMe = String(a.id) === String(state.myCharacterId) ? 1 : 0;
+      const bMe = String(b.id) === String(state.myCharacterId) ? 1 : 0;
+      return bMe - aMe;
+    });
+
+    listEl.innerHTML = sortedParty
       .map((pc) => {
         const isMe = String(pc.id) === String(state.myCharacterId);
+        const isExpanded = isMe || expandedTeammateIds.has(String(pc.id));
         const pct = Math.max(
           0,
           Math.min(100, Math.round((pc.hp.current / Math.max(1, pc.hp.max)) * 100))
         );
         const barColor = pct <= 30 ? "#ef4444" : pct <= 60 ? "#f59e0b" : "#3ecf8e";
+
+        if (!isExpanded) {
+          const isDown = pc.hp.current <= 0;
+          const isBloodied = !isDown && pct <= 50;
+          const condList = pc.conditions || [];
+          const badges = [];
+          if (pc.inspiration) badges.push(`<span class="hero-slim-badge" title="Heroic Inspiration">✨</span>`);
+          if (pc.concentratingOn) {
+            badges.push(
+              `<span class="hero-slim-badge" title="Concentrating on ${escapeHtml(pc.concentratingOn)}">🔮</span>`
+            );
+          }
+          if (isDown) {
+            badges.push(`<span class="hero-slim-badge alert">Down</span>`);
+          } else if (condList.length > 0) {
+            const firstCond = String(condList[0]);
+            const shortCond = firstCond.length > 7 ? `${firstCond.slice(0, 6)}…` : firstCond;
+            badges.push(`<span class="hero-slim-badge alert" title="${escapeHtml(condList.join(", "))}">${escapeHtml(shortCond)}</span>`);
+          }
+          return `
+            <div class="hero-slim-row ${isDown ? "is-down" : isBloodied ? "is-bloodied" : ""}" data-toggle-expand-hero="${escapeHtml(
+            pc.id
+          )}" title="${escapeHtml(pc.name)} — ${escapeHtml(pc.classSummary)} · AC ${pc.ac} (Click to expand)">
+              <div class="hero-slim-left">
+                <span class="hero-slim-name">${escapeHtml(pc.name)}</span>
+                ${badges.join("")}
+              </div>
+              <div class="hero-slim-right">
+                <div class="hero-slim-hpbar">
+                  <div class="hp-fill" style="width:${pct}%;background:${barColor};"></div>
+                  <div class="hp-text">${pc.hp.current}/${pc.hp.max}</div>
+                </div>
+                <span class="hero-slim-chevron">▾</span>
+              </div>
+            </div>
+          `;
+        }
 
         const slotsHtml =
           pc.spellSlots && pc.spellSlots.length > 0
@@ -1124,11 +1205,11 @@
             )}</a>`
           : escapeHtml(pc.name);
         const sheetBtnHtml = sheetUrl
-          ? `<a class="btn btn-quiet" style="padding:5px 10px;font-size:14px;" href="${escapeHtml(
+          ? `<a class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" href="${escapeHtml(
               sheetUrl
             )}" target="_blank" rel="noopener noreferrer" title="Open D&amp;D Beyond Character Sheet">Sheet ↗</a>`
           : !String(pc.id || "").startsWith("demo-")
-          ? `<button type="button" class="btn btn-quiet" style="padding:5px 10px;font-size:14px;" data-link-pc="${escapeHtml(
+          ? `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-link-pc="${escapeHtml(
               pc.id
             )}" title="Link D&amp;D Beyond sheet URL so stats auto-update">🔗 Link</button>`
           : "";
@@ -1167,7 +1248,7 @@
           statusChips.length > 0 ? `<div class="hero-status-row">${statusChips.join("")}</div>` : "";
 
         return `
-          <div class="hero-card ${isMe ? "is-me" : ""}">
+          <div class="hero-card ${isMe ? "is-me" : "is-teammate-expanded"}">
             <div class="hero-top">
               <div>
                 <div class="hero-name">${nameHtml}</div>
@@ -1180,24 +1261,26 @@
                 ${sheetBtnHtml}
                 ${
                   isMe
-                    ? `<button type="button" class="btn btn-quiet" style="padding:5px 10px;font-size:14px;" data-open-roll-for="${escapeHtml(
+                    ? `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-open-roll-for="${escapeHtml(
                         pc.id
                       )}" title="Open Roll &amp; Full Potential Coach">🎲 Roll</button>`
-                    : ""
+                    : `<button type="button" class="btn btn-quiet" style="padding:4px 8px;font-size:12.5px;" data-toggle-expand-hero="${escapeHtml(
+                        pc.id
+                      )}" title="Collapse to slim bar">▴</button>`
                 }
-                <button class="btn ${isMe ? "btn-action" : "btn-quiet"}" style="padding:5px 10px;font-size:14px;" data-set-me="${escapeHtml(
+                <button class="btn ${isMe ? "btn-action" : "btn-quiet"}" style="padding:4px 8px;font-size:12.5px;" data-set-me="${escapeHtml(
           pc.id
         )}">
                   ${isMe ? "★ Me" : "☆ Me"}
                 </button>
-                <button class="btn btn-quiet" style="padding:5px 9px;font-size:14px;" data-remove-pc="${escapeHtml(
+                <button class="btn btn-quiet" style="padding:4px 7px;font-size:12.5px;" data-remove-pc="${escapeHtml(
                   pc.id
                 )}" title="Remove">✕</button>
               </div>
             </div>
 
             <div class="hp-row">
-              <button class="btn btn-quiet" style="padding:4px 11px;" data-hp-char="${escapeHtml(
+              <button class="btn btn-quiet" style="padding:3px 9px;" data-hp-char="${escapeHtml(
                 pc.id
               )}" data-hp-delta="-1">−</button>
               <div class="hp-bar">
@@ -1206,7 +1289,7 @@
                   ${pc.hp.current} / ${pc.hp.max} HP${pc.hp.temp > 0 ? ` (+${pc.hp.temp})` : ""}
                 </div>
               </div>
-              <button class="btn btn-quiet" style="padding:4px 11px;" data-hp-char="${escapeHtml(
+              <button class="btn btn-quiet" style="padding:3px 9px;" data-hp-char="${escapeHtml(
                 pc.id
               )}" data-hp-delta="1">+</button>
             </div>
@@ -2259,6 +2342,92 @@
   }
 
   function wireEvents() {
+    // ⋯ Tools Menu Popover
+    const toolsBtn = el("btnToolsMenu");
+    const toolsPop = el("toolsPopover");
+    const closeToolsMenu = () => {
+      if (!toolsPop || !toolsBtn) return;
+      toolsPop.classList.add("hidden");
+      toolsBtn.setAttribute("aria-expanded", "false");
+    };
+
+    toolsBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = toolsPop?.classList.contains("hidden");
+      toolsPop?.classList.toggle("hidden", !willOpen);
+      toolsBtn.setAttribute("aria-expanded", String(Boolean(willOpen)));
+    });
+
+    toolsPop?.addEventListener("click", (e) => {
+      if (e.target.closest(".engine-opt")) return;
+      if (e.target.closest("button")) closeToolsMenu();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (
+        toolsPop &&
+        !toolsPop.classList.contains("hidden") &&
+        !e.target.closest(".tools-menu-wrap")
+      ) {
+        closeToolsMenu();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeToolsMenu();
+    });
+
+    // Combined 🎙️ Live + Record Primary Button
+    el("btnLiveSession")?.addEventListener("click", async () => {
+      const isActive = Boolean(sessionRecorder.isRecording || audioListener.isListening);
+      if (isActive) {
+        if (sessionRecorder.isRecording) sessionRecorder.stop();
+        if (audioListener.isListening) audioListener.stop();
+        showToast("Session paused & audio backup saved in 💾 Saved!");
+        return;
+      }
+
+      if (
+        bridge.getActivePeerInfo()?.isRecording &&
+        !window.confirm(
+          "Your other D&D Copilot tab is already actively recording! Start listening + recording here too?"
+        )
+      ) {
+        return;
+      }
+
+      try {
+        if (
+          !bridge.isExtensionContext() &&
+          typeof Notification !== "undefined" &&
+          Notification.permission === "default"
+        ) {
+          Notification.requestPermission().catch(() => {});
+        }
+        maybeHandleStaleTranscriptBeforeLiveStart();
+        await audioListener.start();
+        const partyName =
+          store.getActivePartyGroupName() === "__demo__"
+            ? "B.U.G.S."
+            : store.getActivePartyGroupName();
+        const sharedStream =
+          audioListener.activeSourceType === "system" || audioListener.activeSourceType === "file"
+            ? audioListener.getRecordableStream()
+            : audioListener.getRawMicStream();
+        await sessionRecorder.start(sharedStream, partyName, {
+          settings: store.settings,
+          bitrate: store.settings.recordingBitrate
+        });
+        showToast("🎙️ Live listening + crash-safe audio backup started!");
+      } catch (_) {
+        if (audioListener.isListening) {
+          showToast("Live listening started (audio backup skipped).", false);
+        } else {
+          showToast("Allow microphone access to start Live + Record.", true);
+        }
+      }
+    });
+
     // Mic Listen button
     el("btnToggleMic").addEventListener("click", async () => {
       if (audioListener.isListening && audioListener.activeSourceType === "mic") {
@@ -2815,6 +2984,7 @@
     // Center Focus Tabs
     document.querySelectorAll(".focus-tab").forEach((tabBtn) => {
       tabBtn.addEventListener("click", () => {
+        userPinnedTab = true;
         activeTab = tabBtn.getAttribute("data-tab");
         if (activeTab === "puzzle" && !driveMysteriesData && bridge.isLocalServerContext()) {
           loadDriveMysteries();
@@ -2883,7 +3053,7 @@
         showToast(err.message || String(err), true);
       } finally {
         btn.disabled = false;
-        btn.textContent = "↻ Ideas Now";
+        btn.textContent = "↻ Refresh";
       }
     }
 
@@ -3104,6 +3274,19 @@
     });
 
     el("partyList").addEventListener("click", (e) => {
+      const expandBtn = e.target.closest("[data-toggle-expand-hero]");
+      if (expandBtn && !e.target.closest("a, button:not([data-toggle-expand-hero])")) {
+        const pid = String(expandBtn.getAttribute("data-toggle-expand-hero") || "");
+        if (pid) {
+          if (expandedTeammateIds.has(pid)) {
+            expandedTeammateIds.delete(pid);
+          } else {
+            expandedTeammateIds.add(pid);
+          }
+          renderParty(store.state);
+        }
+        return;
+      }
       const inspBtn = e.target.closest("[data-toggle-insp]");
       if (inspBtn) {
         store.toggleInspiration(inspBtn.getAttribute("data-toggle-insp"));

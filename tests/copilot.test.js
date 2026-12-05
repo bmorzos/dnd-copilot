@@ -2661,6 +2661,11 @@ test("Player roll resource sync (with Undo), enemy effect tracking, and Mac Book
 test("Bookmarklet reuses open Dashboard tab, strips bridge_relay param, and relays AboveVTT via BroadcastChannel", async () => {
   const htmlCode = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   assert.ok(htmlCode.includes('id="btnNewSessionTop"'));
+  assert.ok(htmlCode.includes('id="btnLiveSession"'));
+  assert.ok(htmlCode.includes('id="btnToolsMenu"'));
+  assert.ok(htmlCode.includes('id="toolsPopover"'));
+  assert.ok(htmlCode.includes('id="combatLiveDot"'));
+  assert.ok(htmlCode.includes('class="combat-log-drawer"'));
   assert.ok(htmlCode.includes("settings-modal-card"));
   assert.ok(htmlCode.includes("settings-columns"));
   assert.ok(htmlCode.includes('id="duplicateTabBanner"'));
